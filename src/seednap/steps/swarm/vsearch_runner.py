@@ -112,7 +112,7 @@ class VsearchRunner:
         *,
         fastq_maxdiffs: int = 10,
         fastq_minovlen: int = 10,
-        allow_stagger: bool = False,
+        allow_stagger: bool = True,
         fastq_minmergelen: int = 0,
         fastq_maxns: Optional[int] = None,
         log_file: Optional[Union[str, Path]] = None,

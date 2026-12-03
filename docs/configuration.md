@@ -191,7 +191,7 @@ swarm:
   merge:
     fastq_maxdiffs: 10      # max differences in overlap region
     fastq_minovlen: 10      # min overlap length for merging
-    allow_stagger: false    # allow merging staggered reads
+    allow_stagger: true     # allow merging staggered reads
   clustering:
     d: 1                    # SWARM distance threshold
     fastidious: true        # refine singletons
@@ -206,7 +206,7 @@ swarm:
 | --- | --- | --- | --- |
 | `merge.fastq_maxdiffs` | int | `10` | Max differences in the overlap region |
 | `merge.fastq_minovlen` | int | `10` | Min overlap length for merging |
-| `merge.allow_stagger` | bool | `false` | Allow merging staggered reads |
+| `merge.allow_stagger` | bool | `true` | Allow merging staggered reads |
 | `clustering.d` | int | `1` | SWARM clustering distance threshold |
 | `clustering.fastidious` | bool | `true` | Enable fastidious mode (refine singletons) |
 | `clustering.boundary` | int | `3` | Min mass for large OTUs in fastidious mode |

@@ -133,7 +133,7 @@ This is the OTU path: it merges, dereplicates, and clusters sequences that diffe
 | --- | --- | --- | --- |
 | `swarm.merge.fastq_maxdiffs` | int | `10` | Max differences in the overlap region when merging pairs. |
 | `swarm.merge.fastq_minovlen` | int | `10` | Min overlap length for merging. |
-| `swarm.merge.allow_stagger` | bool | `False` | Allow merging staggered reads (`--fastq_allowmergestagger`). |
+| `swarm.merge.allow_stagger` | bool | `True` | Allow merging staggered reads (`--fastq_allowmergestagger`). |
 | `swarm.clustering.d` | int | `1` | Clustering distance threshold. |
 | `swarm.clustering.fastidious` | bool | `True` | Refine singletons (fastidious mode). |
 | `swarm.clustering.boundary` | int | `3` | Min mass for large OTUs in fastidious mode. |

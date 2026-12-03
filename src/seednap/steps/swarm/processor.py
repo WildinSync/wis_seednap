@@ -102,7 +102,7 @@ class SwarmProcessor:
         threads: int = 4,
         fastq_maxdiffs: int = 10,
         fastq_minovlen: int = 10,
-        allow_stagger: bool = False,
+        allow_stagger: bool = True,
         min_sequence_length: int = 20,
         chimera_detection: bool = True,
     ) -> Dict[str, Path]:
@@ -140,7 +140,7 @@ class SwarmProcessor:
             fastq_minovlen: Minimum R1/R2 overlap length, in bp, required to
                 merge a pair (default: 10).
             allow_stagger: Allow merging of staggered reads where the 3' ends
-                extend past each other (default: False).
+                extend past each other (default: True).
             min_sequence_length: Minimum merged-read length, in bp, to keep
                 (default: 20).
             chimera_detection: Run de novo chimera detection on the OTU

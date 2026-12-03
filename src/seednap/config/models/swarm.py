@@ -27,7 +27,7 @@ class SwarmMergeConfig(StrictModel):
 
     fastq_maxdiffs: int = Field(default=10, ge=0, description="Max differences in overlap region")
     fastq_minovlen: int = Field(default=10, ge=1, description="Min overlap length for merging")
-    allow_stagger: bool = Field(default=False, description="Allow merging of staggered reads")
+    allow_stagger: bool = Field(default=True, description="Allow merging of staggered reads")
 
 
 class SwarmClusteringConfig(StrictModel):

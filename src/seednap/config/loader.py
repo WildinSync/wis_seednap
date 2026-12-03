@@ -375,7 +375,7 @@ swarm:
   merge:
     fastq_maxdiffs: 10                       # max differences in the overlap
     fastq_minovlen: 10                       # min overlap length
-    allow_stagger: false
+    allow_stagger: true
   clustering:
     d: 1                                     # distance threshold
     fastidious: true                         # refine singletons
