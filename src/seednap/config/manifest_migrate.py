@@ -41,6 +41,7 @@ import pandas as pd
 
 from seednap.config.manifest import (
     MISSING_VALUE_TOKENS,
+    ControlClass,
     SampleManifest,
     SampleManifestRow,
     classify_control,
@@ -119,6 +120,9 @@ _FIELD_ALIASES: Dict[str, str] = {
     "sop": "sop",
     "target_gene": "target_gene",
     "extraction_id": "extraction_ID",
+    "samp_category": "samp_category",
+    "neg_cont_type": "neg_cont_type",
+    "pos_cont_type": "pos_cont_type",
     # library / run grouping + demux barcodes (present in demux lab CSVs, absent in modern
     # pre-demultiplexed field metadata). Recognised so a lab CSV migrates directly.
     "seq_run_id": "seq_run_id",
@@ -775,6 +779,9 @@ def migrate_to_manifest(
             continue
 
         cls = classify_control(event_id)
+        if raw.get("samp_category"):  # use the lab's columns instead of guessing from the name
+            cls = ControlClass(samp_category=raw["samp_category"], neg_cont_type=raw.get("neg_cont_type"),
+                               pos_cont_type=raw.get("pos_cont_type"), rule="metadata")
         if cls.warn_reason:
             logger.warning(f"[WARN] manifest_migrate: control classification: {cls.warn_reason}")
 

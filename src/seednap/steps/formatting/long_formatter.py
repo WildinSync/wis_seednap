@@ -189,7 +189,7 @@ class LongFormatter:
         # pident, is_contaminant_candidate) that must NOT be treated as samples.
         # We identify samples by being numeric and not in the taxonomic / annotation set.
         non_sample_known = set(taxonomic_cols) | {
-            "ASV_ID", "pident", "is_contaminant_candidate",
+            "ASV_ID", "pident", "is_contaminant_candidate", "in_negative_control",
         }
         sample_cols = [
             col for col in df.columns
