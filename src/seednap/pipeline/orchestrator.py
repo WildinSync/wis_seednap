@@ -1686,6 +1686,7 @@ class PipelineOrchestrator:
                 )
             taxonomy_csv = Path(taxonomy_csv)
 
+            original_csv = taxonomy_csv
             # Prefer the decontaminated table when the cleaning step produced one.
             clean_step = self.state.get_step("clean")
             if clean_step is not None and clean_step.outputs.get("cleaned_table"):
@@ -1707,6 +1708,11 @@ class PipelineOrchestrator:
                 add_rank=self.config.export.long.add_rank,
                 add_taxon=self.config.export.long.add_taxon,
             )
+            if taxonomy_csv != original_csv:  # cleaning ran: also keep the read count from before cleaning
+                before = formatter.from_method(method=self.config.taxonomy.method, input_path=original_csv)
+                before = before[["sequence", "eventID", "nb_reads"]].rename(columns={"nb_reads": "original_read_count"})
+                long_table = long_table.merge(before, on=["sequence", "eventID"], how="left")
+            long_table["low_read_flag"] = long_table["nb_reads"] < 10  # fewer than 10 reads after cleaning
 
             long_table.to_csv(output_path, index=False)
             outputs = {"long_csv": output_path}
