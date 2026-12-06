@@ -277,7 +277,10 @@ class CleaningProcessor:
                 n_otus = int(removed_mask.sum())
                 n_reads = int(df.loc[removed_mask, s].sum())
                 if self.mode == "subtract" and n_otus:
-                    df.loc[removed_mask, s] = 0
+                    blank_max = df[applicable].max(axis=1)  # the bigger blank count wins
+                    cleaned = (df[s] - blank_max).clip(lower=0)  # subtract it, never below 0
+                    n_reads = int((df[s] - cleaned).sum())
+                    df[s] = cleaned
                     total_removed += n_reads
             else:
                 n_otus = n_reads = 0
