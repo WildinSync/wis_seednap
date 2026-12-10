@@ -1,11 +1,10 @@
 # SeeDNAP config for teleo (full). Every parameter is listed with its default value.
-# Only marker, primers, paths.raw_data, taxonomy.method and that method's database block are
-# required: any other line can be deleted and its default is used.
+# Required: marker, primers, paths.raw_data, taxonomy (method + database); other lines can go.
 # Check with `seednap validate <this file>`.
+# Docs: https://github.com/WildinSync/wis_seednap/blob/main/docs/configuration.md
 
-# Steps to run: a step runs only if it is listed, in this order. dada2 and swarm are
-# mutually exclusive. Available: demultiplex (before trim), trim, dada2 | swarm, taxonomy,
-# clean (after dada2/swarm), export (after taxonomy), report
+# Steps to run, in order (dada2 or swarm, not both). See docs/configuration.md#-pipeline
+# Available: demultiplex, trim, dada2 | swarm, taxonomy, clean, export, report
 pipeline:
   steps:
     - "trim"
@@ -27,12 +26,16 @@ paths:
   output: "outputs"
   logs: "logs"
 
-# Only used if "demultiplex" is added to pipeline.steps (before "trim")
+# Sample sheets (CSV). Columns: docs/configuration.md#columns-of-metadatasamples
+metadata:
+  samples: "/path/to/metadata_samples.csv"           # per-sample sheet (optional), for "clean"
+  # demultiplexing: "/path/to/metadata_demux.csv"    # tag sheet, only for "demultiplex"
+
+# Only if "demultiplex" is in pipeline.steps. See docs/configuration.md#-demultiplex
 demultiplex:
   protocol: "ligation"                       # ligation | standard | none
-  metadata: "/path/to/metadata_lab.csv"      # tag/sample sheet
   max_sample_failure_rate: 0.5               # abort if more than this fraction of samples fail
-  tags_agreement: true                       # ligation: drop pairs whose R2/read-through tag names another sample
+  tags_agreement: true                       # drop pairs whose tags disagree
 
 # Primer trimming (cutadapt)
 trimming:
@@ -119,9 +122,12 @@ taxonomy:
     #   threads: 8                           # parallel ecotag processes (query split in chunks)
     #   timeout: 14400                       # per-process timeout, seconds
 
-# Control decontamination: used if "clean" is in pipeline.steps (controls come from the manifest)
+# Blank decontamination, if "clean" is in pipeline.steps. See docs/configuration.md#-cleaning
 cleaning:
-  mode: "flag"                               # flag (annotate only) | subtract (remove control reads)
+  mode: "flag"                               # flag (original + cleaned counts) | remove (cleaned only)
+  method: "subtract"                         # subtract | remove_all
+  batch_by: "extraction_batch_id"            # sample-sheet column grouping blanks with samples | all
+  low_read_threshold: 10                     # flag cleaned counts below this
 
 # Long-format table (one row per feature x sample): used if "export" is in pipeline.steps
 export:
@@ -135,8 +141,6 @@ report:
   warn_below_retention_pct: 30.0             # warn for samples keeping < this % of raw reads
   warn_step_loss_pct: 70.0                   # warn when one step drops > this % of a sample's reads
   # output_dir: "/path/to/reports"           # default: <output>/04_report/<marker>
-  # sample_metadata: "/path/to/metadata_field.csv"
-  # project_metadata: "/path/to/metadata_proj.csv"
 
 logging:
   level: "INFO"                              # DEBUG | INFO | WARNING | ERROR

@@ -1,5 +1,6 @@
 # SeeDNAP config for teleo (minimal). Anything not listed uses its built-in default;
 # run `seednap init --full` to see every parameter. Check with `seednap validate <this file>`.
+# Docs: https://github.com/WildinSync/wis_seednap/blob/main/docs/configuration.md
 
 # Steps to run, in order. Use "swarm" instead of "dada2" for OTUs.
 # Available: demultiplex (before trim), trim, dada2 | swarm, taxonomy, clean, export, report
@@ -22,9 +23,12 @@ paths:
   output: "outputs"
   logs: "logs"
 
+# metadata:                                  # sample sheets, see docs/configuration.md#columns-of-metadatasamples
+#   samples: "/path/to/metadata_samples.csv"         # per-sample sheet (optional), for "clean"
+#   demultiplexing: "/path/to/metadata_demux.csv"    # tag sheet, only for "demultiplex"
+
 # demultiplex:                               # only if "demultiplex" is in pipeline.steps
 #   protocol: "ligation"                     # ligation | standard | none
-#   metadata: "/path/to/metadata_lab.csv"
 
 trimming:
   cores: 4
