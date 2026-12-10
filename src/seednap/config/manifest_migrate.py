@@ -41,8 +41,12 @@ import pandas as pd
 
 from seednap.config.manifest import (
     MISSING_VALUE_TOKENS,
+    NEG_CONT_TYPES,
+    SAMP_CATEGORIES,
+    ControlClass,
     SampleManifest,
     SampleManifestRow,
+    _is_other,
     classify_control,
 )
 
@@ -94,6 +98,9 @@ def _cell(value: object) -> Optional[str]:
 
 # Lowercased match-key -> canonical manifest field. Field metadata columns only.
 _FIELD_ALIASES: Dict[str, str] = {
+    # The sample identifier (matches the sample columns of the abundance table).
+    # material_sample_id is the documented name and wins over the older spellings.
+    "material_sample_id": "eventID",
     "eventid": "eventID",
     "samp_name": "eventID",
     "parenteventid": "parentEventID",
@@ -119,6 +126,10 @@ _FIELD_ALIASES: Dict[str, str] = {
     "sop": "sop",
     "target_gene": "target_gene",
     "extraction_id": "extraction_ID",
+    # control identity: when present these columns are used instead of guessing from the name
+    "samp_category": "samp_category",
+    "neg_cont_type": "neg_cont_type",
+    "pos_cont_type": "pos_cont_type",
     # library / run grouping + demux barcodes (present in demux lab CSVs, absent in modern
     # pre-demultiplexed field metadata). Recognised so a lab CSV migrates directly.
     "seq_run_id": "seq_run_id",
@@ -135,6 +146,9 @@ _FIELD_ALIASES: Dict[str, str] = {
     "tag_demultiplex_r": "mid_reverse",
     "tag_demultiplex_i5": "mid_reverse",
 }
+
+# Header (match key) of the documented sample identifier column of the per-sample sheet.
+_SAMPLE_ID_KEY = "material_sample_id"
 
 # Recognised lab columns with no FAIRe slot: dropped, but expected (a single summary
 # [WARN] lists them). Anything dropped that is NOT here gets an individual louder [WARN]
@@ -179,7 +193,11 @@ def _build_header_map(
         key = _canon_header(raw)
         if key in _FIELD_ALIASES:
             canonical = _FIELD_ALIASES[key]
-            if canonical in field_to_raw:
+            if key == _SAMPLE_ID_KEY and canonical in field_to_raw:
+                # material_sample_id is the sample key even when eventID/samp_name came first
+                collisions.append((field_to_raw[canonical], raw, canonical))
+                field_to_raw[canonical] = raw
+            elif canonical in field_to_raw:
                 collisions.append((raw, field_to_raw[canonical], canonical))
             else:
                 field_to_raw[canonical] = raw
@@ -603,30 +621,106 @@ def _load_lab_metadata(
 # --------------------------------------------------------------------------- #
 # Project metadata
 # --------------------------------------------------------------------------- #
-def _read_marker(project_csv: Path) -> Optional[str]:
-    """Pull the marker/target_gene from a one-row project metadata CSV.
+# --------------------------------------------------------------------------- #
+# Control identity from the samp_category / neg_cont_type columns
+# --------------------------------------------------------------------------- #
+# Common spellings of the FAIRe samp_category values seen in lab sheets.
+_SAMP_CATEGORY_SYNONYMS: Dict[str, str] = {
+    "negative": "negative control",
+    "neg": "negative control",
+    "blank": "negative control",
+    "negative blank": "negative control",
+    "positive": "positive control",
+    "pos": "positive control",
+    "biological sample": "sample",
+    "field sample": "sample",
+}
 
-    The marker (e.g. teleo, MiFish, 16S) is the metabarcoding assay; it is propagated into
-    the manifest as ``target_gene``/``assay_name``.
+
+def _vocab_key(value: str) -> str:
+    """Fold a vocabulary value to a match key: lowercase, ``_``/``-`` as spaces, single spaces."""
+    return " ".join(value.replace("_", " ").replace("-", " ").lower().split())
+
+
+def _match_vocab(value: Optional[str], vocab: Tuple[str, ...]) -> Optional[str]:
+    """Return the vocabulary entry ``value`` spells (case/separator-insensitive), else None.
+
+    An ``other:`` free-text value is returned unchanged (FAIRe allows it in every slot).
 
     Args:
-        project_csv: Path to a one-row project metadata CSV (``metadata_proj_*.csv``).
+        value: The raw cell value, or None.
+        vocab: The controlled vocabulary to match against.
 
     Returns:
-        The marker string from the ``marker``/``target_gene`` column, or None (with a
-        ``[WARN]``) if that column is absent or the CSV is empty.
+        The canonical vocabulary spelling, the ``other:`` value unchanged, or None when
+        ``value`` is empty or spells nothing in ``vocab``.
     """
-    df = pd.read_csv(project_csv, dtype=str, keep_default_na=False, encoding="utf-8-sig")
-    by_key = { _canon_header(c): c for c in df.columns }
-    col = by_key.get("marker") or by_key.get("target_gene")
-    if col is None or df.empty:
+    if not value:
+        return None
+    if _is_other(value):
+        return value.strip()
+    key = _vocab_key(value)
+    for entry in vocab:
+        if _vocab_key(entry) == key:
+            return entry
+    return None
+
+
+def _control_from_columns(raw: Dict[str, Optional[str]], event_id: str) -> Optional[ControlClass]:
+    """Classify a row from its ``samp_category`` / ``neg_cont_type`` / ``pos_cont_type`` cells.
+
+    The lab's own columns beat guessing from the sample name. Spelling is tolerated
+    (``Negative control``, ``negative_control``, ``blank``, ``PCR_negative`` ...). A missing
+    ``neg_cont_type``/``pos_cont_type`` is taken from the name when the name classifies as
+    the same kind of control, else set to ``other: unspecified`` with a ``[WARN]``.
+
+    Args:
+        raw: The row's canonical-field -> cell mapping (missing-value tokens already None).
+        event_id: The row's eventID, for messages and the name-based fallback.
+
+    Returns:
+        The :class:`ControlClass` for the row, or None when the row has no usable
+        ``samp_category`` value (the caller then classifies by name).
+    """
+    cat_raw = raw.get("samp_category")
+    if not cat_raw:
+        return None
+    cat = _match_vocab(cat_raw, SAMP_CATEGORIES) or _SAMP_CATEGORY_SYNONYMS.get(_vocab_key(cat_raw))
+    if cat is None:
         logger.warning(
-            f"[WARN] manifest_migrate: expected=a 'marker' column in {project_csv}, "
-            f"got=none, fallback=target_gene/assay_name left unset"
+            f"[WARN] manifest_migrate: expected=samp_category in {SAMP_CATEGORIES} for "
+            f"{event_id!r}, got={cat_raw!r}, fallback=classified from the sample name"
         )
         return None
-    val = str(df.iloc[0][col]).strip()
-    return val or None
+
+    by_name = classify_control(event_id)
+    if cat == "sample":
+        warn = None
+        if by_name.is_control:
+            warn = (f"{event_id!r} has samp_category='sample' but its name looks like a "
+                    f"{by_name.samp_category}; kept as a sample (as the CSV says)")
+        return ControlClass(samp_category="sample", rule="metadata", warn_reason=warn)
+
+    neg = pos = None
+    warn = None
+    if cat == "negative control":
+        neg_raw = raw.get("neg_cont_type")
+        neg = _match_vocab(neg_raw, NEG_CONT_TYPES)
+        if neg is None:
+            if by_name.samp_category == "negative control" and not neg_raw:
+                neg = by_name.neg_cont_type
+            else:
+                neg = "other: unspecified"
+                warn = (f"negative control {event_id!r} has neg_cont_type={neg_raw!r}, not one "
+                        f"of {NEG_CONT_TYPES}; recorded as 'other: unspecified' (cleaning does "
+                        f"not depend on it)")
+    elif cat == "positive control":
+        pos = raw.get("pos_cont_type")
+        if not pos:
+            pos = by_name.pos_cont_type if by_name.samp_category == "positive control" else None
+            pos = pos or "other: unspecified"
+    return ControlClass(samp_category=cat, neg_cont_type=neg, pos_cont_type=pos,
+                        rule="metadata", warn_reason=warn)
 
 
 # --------------------------------------------------------------------------- #
@@ -654,24 +748,22 @@ def _dataset_from_filename(field_csv: Path) -> str:
 def migrate_to_manifest(
     field_csv: Path,
     *,
-    project_csv: Optional[Path] = None,
     lab_csv: Optional[Path] = None,
     seq_run_id: Optional[str] = None,
     target_gene: Optional[str] = None,
     dataset: Optional[str] = None,
     date_order: Optional[str] = None,
     primer_forward: Optional[str] = None,
+    read_elsewhere: Tuple[str, ...] = (),
 ) -> SampleManifest:
-    """Derive a canonical :class:`SampleManifest` from today's field/project/lab CSVs.
+    """Derive a canonical :class:`SampleManifest` from the per-sample (and lab) CSVs.
 
     Args:
         field_csv: per-sample field metadata (``metadata_field_*.csv``). Required.
-        project_csv: one-row project metadata (``metadata_proj_*.csv``); supplies the
-            marker -> ``target_gene``/``assay_name``.
         lab_csv: legacy demux metadata (``metadata_lab_*.csv``); supplies ``seq_run_id``
             (``library``) and ``mid_forward``/``mid_reverse`` (the tag columns).
         seq_run_id: explicit run id for the whole dataset (overrides the lab/derived value).
-        target_gene: explicit marker (overrides the project CSV).
+        target_gene: the marker, recorded as ``target_gene``/``assay_name``.
         dataset: dataset label used to derive a default ``seq_run_id`` when none is
             available (modern pre-demultiplexed data); defaults to the field filename.
         date_order: optional explicit eventDate field order ``YMD``/``DMY``/``MDY``, passed
@@ -681,6 +773,8 @@ def migrate_to_manifest(
             lab CSVs are restricted to those whose ``pcr_primer_forward`` matches it (CSVs
             without that column are used whole), so a CSV shared by several markers does
             not mix another marker's library into this one.
+        read_elsewhere: columns used by another part of the pipeline (e.g. the cleaning
+            batch column); not reported as unexpected. Matched case-insensitively.
 
     Returns:
         A validated :class:`SampleManifest` (one row per sample-library), after running its
@@ -688,7 +782,7 @@ def migrate_to_manifest(
 
     Raises:
         FileNotFoundError: if ``field_csv`` does not exist.
-        ValueError: if the field metadata is empty, has no eventID/samp_name column, has a
+        ValueError: if the field metadata is empty, has no material_sample_id (or eventID/samp_name) column, has a
             ``pcr_primer_forward`` column with no row for ``primer_forward``, has an
             unresolvable eventDate order, or produces any row that fails the canonical
             :class:`SampleManifestRow` model (all row errors are aggregated into one message).
@@ -704,9 +798,11 @@ def migrate_to_manifest(
     df = _filter_by_primer(df, primer_forward, field_csv)
 
     field_to_raw, dropped_known, dropped_unexpected, collisions = _build_header_map(list(df.columns))
+    elsewhere = {c.strip().lower() for c in read_elsewhere}
+    dropped_unexpected = [c for c in dropped_unexpected if c.strip().lower() not in elsewhere]
     if "eventID" not in field_to_raw:
         raise ValueError(
-            f"Field metadata {field_csv} has no eventID/samp_name column "
+            f"Field metadata {field_csv} has no material_sample_id (or eventID/samp_name) column "
             f"(after BOM/casing normalisation of {list(df.columns)[:5]}...)."
         )
     if dropped_known:
@@ -729,8 +825,6 @@ def migrate_to_manifest(
 
     # marker -> target_gene / assay_name
     marker = target_gene
-    if marker is None and project_csv is not None:
-        marker = _read_marker(Path(project_csv))
 
     # seq_run_id / tag source
     lab_index: Dict[str, Dict[str, Optional[str]]] = {}
@@ -774,7 +868,7 @@ def migrate_to_manifest(
             )
             continue
 
-        cls = classify_control(event_id)
+        cls = _control_from_columns(raw, event_id) or classify_control(event_id)
         if cls.warn_reason:
             logger.warning(f"[WARN] manifest_migrate: control classification: {cls.warn_reason}")
 

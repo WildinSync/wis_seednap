@@ -21,22 +21,18 @@ _FIELD = Path(
     "/home/shared/edna/workflows/fw_ch_rhone_2025/teleo/create_df_gbif/data/"
     "metadata_field_fw_ch_rhone_2025.csv"
 )
-_PROJ = Path(
-    "/home/shared/edna/workflows/fw_ch_rhone_2025/teleo/create_df_gbif/data/"
-    "metadata_proj_fw_ch_rhone_2025.csv"
-)
 _OTU = Path(
     "/home/shared/edna/seednap/outputs_test/teleo_rhone/02_swarm/teleo_rhone/otu_table.csv"
 )
 
 pytestmark = pytest.mark.skipif(
-    not (_FIELD.exists() and _PROJ.exists()),
+    not _FIELD.exists(),
     reason="real Rhône lab metadata not present (server-only data)",
 )
 
 
 def test_migrate_real_rhone_teleo():
-    m = migrate_to_manifest(_FIELD, project_csv=_PROJ)
+    m = migrate_to_manifest(_FIELD, target_gene="teleo")
 
     # 18 biological samples + Blank-ext-1 + Blank-PCR-1 = 20 rows, 2 controls.
     assert len(m) == 20
@@ -47,7 +43,7 @@ def test_migrate_real_rhone_teleo():
 
     # dotted lab date 2025.08.19 -> ISO-8601
     assert rows["DAR-2025-1103"].eventDate == "2025-08-19"
-    # volume -> samp_size; marker -> target_gene
+    # volume -> samp_size; target_gene from the marker
     assert rows["DAR-2025-1103"].samp_size == pytest.approx(15.0)
     assert rows["DAR-2025-1103"].target_gene == "teleo"
 
@@ -63,7 +59,7 @@ def test_migrate_real_rhone_teleo():
 def test_cross_check_real_rhone_reproduces_known_orphan():
     """The OTU table carries Blank-PCR-3 (no metadata row) while the metadata lists
     Blank-PCR-1: the validator must flag exactly that orphan, never silently."""
-    m = migrate_to_manifest(_FIELD, project_csv=_PROJ)
+    m = migrate_to_manifest(_FIELD, target_gene="teleo")
     res = validate_against_abundance(m, _OTU)
     assert res.orphan_abundance_columns == ["Blank-PCR-3"]
     assert res.manifest_extra_rows == ["Blank-PCR-1"]

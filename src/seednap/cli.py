@@ -2316,14 +2316,12 @@ def explain(code: Optional[str]) -> None:
 
 @main.command()
 @click.argument("field_metadata", type=click.Path(exists=True, path_type=Path))
-@click.option("--project-metadata", type=click.Path(exists=True, path_type=Path),
-              help="Project metadata CSV (supplies the marker -> target_gene/assay_name)")
 @click.option("--lab-metadata", type=click.Path(exists=True, path_type=Path),
               help="Legacy demux metadata CSV (supplies seq_run_id/library and tag barcodes)")
 @click.option("--seq-run-id", type=str, default=None,
               help="Sequencing-run id for the whole dataset (overrides lab/derived value)")
 @click.option("--target-gene", type=str, default=None,
-              help="Marker / target_gene (overrides the project metadata)")
+              help="Marker, recorded as target_gene/assay_name")
 @click.option("--date-order", type=click.Choice(["ymd", "dmy", "mdy"], case_sensitive=False),
               default=None,
               help="Force the eventDate field order for genuinely-ambiguous dotted dates "
@@ -2340,7 +2338,6 @@ def explain(code: Optional[str]) -> None:
 def manifest(
     ctx: click.Context,
     field_metadata: Path,
-    project_metadata: Optional[Path],
     lab_metadata: Optional[Path],
     seq_run_id: Optional[str],
     target_gene: Optional[str],
@@ -2376,13 +2373,11 @@ def manifest(
         field_metadata: Per-sample field metadata CSV (``metadata_field_*.csv``), or a
             legacy demux lab CSV (``metadata_lab_*.csv``) carrying library/tag columns.
             Must exist.
-        project_metadata: Optional project metadata CSV supplying the marker ->
-            target_gene/assay_name mapping. Must exist if given.
         lab_metadata: Optional legacy demux metadata CSV supplying seq_run_id/library and
             tag barcodes. Must exist if given.
         seq_run_id: Optional sequencing-run id for the whole dataset; overrides any
             lab-derived value.
-        target_gene: Optional marker / target_gene; overrides the project metadata.
+        target_gene: Optional marker, recorded as target_gene/assay_name.
         date_order: Optional forced eventDate field order (``ymd``, ``dmy`` or ``mdy``) for
             genuinely-ambiguous dotted dates; without it such files raise rather than be
             guessed.
@@ -2408,8 +2403,6 @@ def manifest(
 
     console.print("\n[bold]Building sample manifest[/bold]")
     console.print(f"  Field metadata:   {field_metadata}")
-    if project_metadata:
-        console.print(f"  Project metadata: {project_metadata}")
     if lab_metadata:
         console.print(f"  Lab metadata:     {lab_metadata}")
     console.print()
@@ -2417,7 +2410,6 @@ def manifest(
     try:
         m = migrate_to_manifest(
             field_csv=field_metadata,
-            project_csv=project_metadata,
             lab_csv=lab_metadata,
             seq_run_id=seq_run_id,
             target_gene=target_gene,
@@ -2430,8 +2422,8 @@ def manifest(
         print_error(
             f"Manifest build failed: {e}. If this names an ambiguous eventDate (day and month "
             f"both <=12), re-run with --date-order ymd|dmy|mdy to force the field order instead "
-            f"of editing the CSV. If it reports no eventID/samp_name column, add one of those "
-            f"two columns to the field-metadata CSV ({field_metadata}). This build only reads "
+            f"of editing the CSV. If it reports no material_sample_id column, add one "
+            f"to the per-sample CSV ({field_metadata}). This build only reads "
             f"on-disk inputs and never runs or alters the pipeline, so fix the file or flag and "
             f"re-run."
         )
