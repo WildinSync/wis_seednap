@@ -29,7 +29,7 @@ class Dada2FilterConfig(StrictModel):
     """
 
     max_ee: float = Field(default=2.0, ge=0, description="Maximum expected errors")
-    trunc_q: int = Field(default=11, ge=0, description="Truncate reads at first base with quality <= trunc_q")
+    trunc_q: int = Field(default=2, ge=0, description="Truncate reads at first base with quality <= trunc_q")
     max_n: int = Field(default=0, ge=0, description="Maximum number of N bases allowed")
     rm_phix: bool = Field(default=True, description="Remove PhiX reads")
     min_len: Optional[int] = Field(default=None, ge=1, description="Minimum read length (optional)")

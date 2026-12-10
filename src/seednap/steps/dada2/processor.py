@@ -79,7 +79,7 @@ class Dada2Processor:
     def process(
         self,
         max_ee: float = 2.0,
-        trunc_q: int = 11,
+        trunc_q: int = 2,
         min_overlap: int = 20,
         max_n: int = 0,
         rm_phix: bool = True,
@@ -97,7 +97,7 @@ class Dada2Processor:
 
         Args:
             max_ee: Maximum expected errors for filtering (default: 2.0)
-            trunc_q: Truncate reads at first base with quality < this (default: 11)
+            trunc_q: Truncate reads at first base with quality < this (default: 2)
             min_overlap: Minimum overlap for merging paired reads (default: 20)
             max_n: Maximum number of N bases allowed (default: 0)
             rm_phix: Remove PhiX reads (default: True)

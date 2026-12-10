@@ -213,7 +213,7 @@ This is the ASV path: instead of clustering, DADA2 models per-run sequencing err
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `dada2.filter.max_ee` | float | `2.0` | Max expected errors (`maxEE`). |
-| `dada2.filter.trunc_q` | int | `11` | Truncate reads at the first base with quality <= this (`truncQ`). |
+| `dada2.filter.trunc_q` | int | `2` | Truncate reads at the first base with quality <= this (`truncQ`). |
 | `dada2.filter.max_n` | int | `0` | Max N bases allowed (`maxN`). |
 | `dada2.filter.rm_phix` | bool | `True` | Remove PhiX reads. |
 | `dada2.filter.min_len` | int \| null | `None` | Min read length (optional). |

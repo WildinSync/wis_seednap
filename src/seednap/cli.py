@@ -1198,9 +1198,9 @@ def demultiplex(
 )
 @click.option(
     "--trunc-q",
-    default=11,
+    default=2,
     type=int,
-    help="Truncate reads at first base with quality below this (default: 11)",
+    help="Truncate reads at first base with quality below this (default: 2)",
 )
 @click.option(
     "--min-overlap",

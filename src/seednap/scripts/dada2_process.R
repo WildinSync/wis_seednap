@@ -41,7 +41,7 @@ marker <- args[1]
 input_dir <- if (length(args) >= 2) args[2] else file.path("outputs", "01_trim", marker)
 output_dir <- if (length(args) >= 3) args[3] else "outputs"
 max_ee <- if (length(args) >= 4) as.numeric(args[4]) else 2
-trunc_q <- if (length(args) >= 5) as.integer(args[5]) else 11
+trunc_q <- if (length(args) >= 5) as.integer(args[5]) else 2
 min_overlap <- if (length(args) >= 6) as.integer(args[6]) else 20
 max_n <- if (length(args) >= 7) as.integer(args[7]) else 0
 rm_phix <- if (length(args) >= 8) as.logical(args[8]) else TRUE

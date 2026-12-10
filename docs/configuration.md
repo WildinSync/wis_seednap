@@ -268,7 +268,7 @@ The ASV feature path. Used only when `dada2` is in `pipeline.steps`.
 dada2:
   filter:
     max_ee: 2.0             # maximum expected errors
-    trunc_q: 11             # truncate at first base with Q <= trunc_q
+    trunc_q: 2             # truncate at first base with Q <= trunc_q
     max_n: 0                # max N bases allowed
     rm_phix: true           # remove PhiX reads
     min_len: null           # optional min read length
@@ -287,7 +287,7 @@ dada2:
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `filter.max_ee` | float | `2.0` | Maximum expected errors |
-| `filter.trunc_q` | int | `11` | Truncate reads at the first base with quality <= this |
+| `filter.trunc_q` | int | `2` | Truncate reads at the first base with quality <= this |
 | `filter.max_n` | int | `0` | Maximum number of N bases allowed |
 | `filter.rm_phix` | bool | `true` | Remove PhiX reads |
 | `filter.min_len` | int | none | Optional minimum read length |

@@ -136,7 +136,7 @@ seednap dada2 MARKER TRIMMED_READS_DIR [OPTIONS]
 |---|---|---|
 | `-o, --output-dir PATH` | `outputs/` | Base output directory |
 | `--max-ee FLOAT` | `2.0` | Maximum expected errors for filtering |
-| `--trunc-q INTEGER` | `11` | Truncate at first base with quality at or below this |
+| `--trunc-q INTEGER` | `2` | Truncate at first base with quality at or below this |
 | `--min-overlap INTEGER` | `20` | Minimum overlap for merging paired reads |
 | `--assign-taxonomy` | off | Run DADA2 taxonomic assignment (requires `--rdp-db` and `--species-db`) |
 | `--rdp-db PATH` | | RDP-formatted taxonomy database |
@@ -144,7 +144,7 @@ seednap dada2 MARKER TRIMMED_READS_DIR [OPTIONS]
 | `--library-map PATH` | | Per-library error learning from a `sample,library` CSV |
 
 ```bash
-seednap dada2 teleo /path/to/trimmed -o outputs --max-ee 2.0 --trunc-q 11
+seednap dada2 teleo /path/to/trimmed -o outputs --max-ee 2.0 --trunc-q 2
 ```
 
 `--library-map` learns a separate DADA2 error model per sequencing library and merges the per-library tables (2+ libraries denoised separately, then identical ASVs collapsed; with a single library, or when the flag is omitted, the standard single-batch path runs). In `run-pipeline` this is the `dada2.per_library` config field (default `false`), with libraries grouped from the manifest's `seq_run_id`. See [configuration.md](configuration.md).
