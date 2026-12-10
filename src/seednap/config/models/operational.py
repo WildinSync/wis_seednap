@@ -35,8 +35,8 @@ class CleaningConfig(StrictModel):
         batch_by: Column of ``metadata.samples`` grouping each blank with the samples
             processed with it (matched case-insensitively). ``"all"``, or a column missing
             from the sheet (with a ``[WARN]``), makes every blank clean every sample.
-        low_read_threshold: The long export gets a ``low_read_flag`` column, True where the
-            cleaned read count is below this number.
+        min_reads: After the blanks, a sample's read count below this number is
+            set to 0 (part of the cleaned count). 0 keeps every count.
     """
 
     mode: Literal["flag", "remove"] = Field(
@@ -53,10 +53,10 @@ class CleaningConfig(StrictModel):
         min_length=1,
         description="metadata.samples column grouping blanks with their samples; 'all' = no batches",
     )
-    low_read_threshold: int = Field(
+    min_reads: int = Field(
         default=10,
         ge=0,
-        description="Export low_read_flag = cleaned read count below this number",
+        description="After the blanks, sample read counts below this are set to 0",
     )
 
     @model_validator(mode="before")

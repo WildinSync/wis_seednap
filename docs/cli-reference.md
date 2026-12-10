@@ -165,6 +165,7 @@ seednap clean ABUNDANCE_CSV SAMPLES_CSV OUTPUT [OPTIONS]
 |---|---|---|
 | `--method {subtract\|remove_all}` | `subtract` | `subtract` removes the blank's read count (largest applicable blank, never below 0); `remove_all` sets the OTU/ASV to 0 in the sample |
 | `--batch-by TEXT` | `extraction_batch_id` | Column of SAMPLES_CSV grouping each blank with its samples; `all` = every blank cleans every sample |
+| `--min-reads INT` | `10` | After the blanks, set sample counts below this to 0 (`0` keeps all) |
 | `--id-col TEXT` | first column | OTU/ASV identifier column in the abundance table |
 | `--report PATH` | `<output stem>_report.csv` | Per-sample cleaning report CSV |
 

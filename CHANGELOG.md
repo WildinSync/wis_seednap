@@ -70,10 +70,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Without `metadata.samples`, `clean` still runs: blanks are found by name
     and every blank cleans every sample, with one `[WARN]`. A cleaning error
     now fails the step instead of skipping it.
-  - New `cleaning.low_read_threshold` (default 10): the long export gets a
-    `low_read_flag` column (cleaned read count below the threshold).
-  - `cleaning_report.csv` gains `batch` and `n_otus_reduced`.
-  - `seednap clean`: `--mode` is replaced by `--method` and `--batch-by`.
+  - New `cleaning.min_reads` (default 10): after the blanks, a
+    sample's count below the threshold is set to 0. The cleaned count
+    (`cleaned_read_count`, or `nb_reads` with `mode: remove`) includes both.
+  - `cleaning_report.csv` gains `batch`, `n_otus_reduced` and
+    `n_reads_below_min`.
+  - `seednap clean`: `--mode` is replaced by `--method` and `--batch-by`;
+    new `--min-reads` (default 10).
   - `create-gbif` accepts a long table with `cleaned_read_count`.
 - `in_negative_control` is carried into the long export instead of being read
   as a sample column.

@@ -323,7 +323,7 @@ Tool: built-in. Input: the final taxonomy table from step 3 (`{marker}_{token}.c
 | `cleaning.mode` | `flag` \| `remove` | `flag` | Long export keeps `original_read_count` + `cleaned_read_count` (`flag`), or only the cleaned count as `nb_reads` (`remove`). |
 | `cleaning.method` | `subtract` \| `remove_all` | `subtract` | Remove the blank's read count (largest applicable blank, never below 0), or set the OTU/ASV to 0. |
 | `cleaning.batch_by` | column \| `all` | `extraction_batch_id` | Column of `metadata.samples` grouping each blank with its samples. |
-| `cleaning.low_read_threshold` | int | `10` | Long export `low_read_flag` = cleaned read count below this. |
+| `cleaning.min_reads` | int | `10` | After the blanks, sample counts below this are set to 0 (part of the cleaned count; `0` keeps all). |
 
 Runs only when `clean` is in `pipeline.steps` (between `taxonomy` and `export`). Without `metadata.samples` it still runs: blanks are found by name and every blank cleans every sample (one `[WARN]` lists them).
 
@@ -336,7 +336,7 @@ Negative controls are the rows of `metadata.samples` with `samp_category` = `neg
 
 See [configuration.md](configuration.md#-cleaning) for a worked example and the columns of the sample sheet.
 
-The cleaned table has the cleaned sample counts (the blanks' columns unchanged) and a per-feature boolean `in_negative_control` (True if the OTU/ASV has reads in any blank). `cleaning_report.csv` has one row per sample: `batch`, `reads_before`, `reads_after`, `n_reads_removed`, `n_otus_reduced`, `n_otus_removed`, `driving_controls`.
+The cleaned table has the cleaned sample counts (blanks removed, then counts below `min_reads` set to 0; the blanks' columns unchanged) and a per-feature boolean `in_negative_control` (True if the OTU/ASV has reads in any blank). `cleaning_report.csv` has one row per sample: `batch`, `reads_before`, `reads_after`, `n_reads_removed` (total), `n_reads_below_min` (of those, removed by `min_reads`), `n_otus_reduced`, `n_otus_removed`, `driving_controls`.
 
 A cleaning error fails the step instead of letting export carry on with uncleaned counts.
 
@@ -344,7 +344,8 @@ The same logic is available standalone on any abundance table:
 
 ```bash
 seednap clean {abundance_csv} {samples_csv} {output_csv} \
-  [--method subtract|remove_all] [--batch-by COLUMN|all] [--id-col COL] [--report PATH]
+  [--method subtract|remove_all] [--batch-by COLUMN|all] [--min-reads N] \
+  [--id-col COL] [--report PATH]
 ```
 
 ## 📤 4. Long-format export

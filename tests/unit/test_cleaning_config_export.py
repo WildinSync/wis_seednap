@@ -41,7 +41,7 @@ def test_cleaning_defaults(tmp_path):
 def test_clean_step_works_without_metadata_samples(tmp_path):
     d = _base(tmp_path, steps=("trim", "swarm", "taxonomy", "clean", "export"))
     cfg = PipelineConfig(**d)
-    assert cfg.metadata.samples is None and cfg.cleaning.low_read_threshold == 10
+    assert cfg.metadata.samples is None and cfg.cleaning.min_reads == 10
 
 
 def test_removed_project_metadata_is_ignored_with_warning(tmp_path, caplog):

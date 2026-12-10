@@ -11,10 +11,11 @@ Which blank cleans which sample is set by a **batch column** of the per-sample s
 
 For each OTU/ASV with reads in an applicable blank, the sample's count is cleaned by
 ``method``: ``subtract`` removes the blank's read count (the largest one when several
-blanks apply), never going below 0; ``remove_all`` sets it to 0. The cleaned table keeps
-the blanks' own columns unchanged and adds an ``in_negative_control`` OTU flag. Whether the
-export keeps the original counts next to the cleaned ones is decided at export
-(``cleaning.mode``), not here.
+blanks apply), never going below 0; ``remove_all`` sets it to 0. Then every sample count
+still below ``min_reads`` (``cleaning.min_reads``) is set to 0, whether or
+not a blank touched it. The cleaned table keeps the blanks' own columns unchanged and adds an
+``in_negative_control`` OTU flag. Whether the export keeps the original counts next to the
+cleaned ones is decided at export (``cleaning.mode``), not here.
 
 Control identity comes from the manifest (``samp_category`` from the sheet, else the sample
 name); a column absent from the manifest is classified by name and warned about. Positive
@@ -95,7 +96,13 @@ class CleaningResult(BaseModel):
     n_controls: int = Field(description="Negative-control columns found in the abundance table")
     n_samples: int = Field(description="Biological sample columns cleaned")
     n_otus_flagged: int = Field(description="OTUs present in at least one negative control")
-    total_reads_removed: int = Field(description="Reads removed across all samples")
+    min_reads: int = Field(description="Sample counts below this were set to 0")
+    total_reads_removed: int = Field(
+        description="Reads removed across all samples (blanks + min_reads)"
+    )
+    reads_removed_below_min: int = Field(
+        description="Of total_reads_removed, reads removed by min_reads"
+    )
 
 
 def read_batch_column(samples_csv: Path, column: str) -> Optional[Dict[str, Optional[str]]]:
@@ -153,24 +160,30 @@ def read_batch_column(samples_csv: Path, column: str) -> Optional[Dict[str, Opti
 class CleaningProcessor:
     """Clean an abundance (OTU/ASV x sample) table against its negative controls.
 
-    See the module docstring for which blank cleans which sample and what each
-    ``method`` does.
+    See the module docstring for which blank cleans which sample, what each ``method``
+    does and how ``min_reads`` applies.
     """
 
-    def __init__(self, method: str = "subtract") -> None:
+    def __init__(self, method: str = "subtract", min_reads: int = 0) -> None:
         """Initialize the cleaning processor.
 
         Args:
             method: ``subtract`` (remove the blank's read count, the largest one when
                 several blanks apply, never below 0) or ``remove_all`` (set the OTU to 0
                 in the sample).
+            min_reads: After the blanks, a sample count below this is set to 0.
+                0 (the default) keeps every count.
 
         Raises:
-            ValueError: If ``method`` is not one of :data:`CLEANING_METHODS`.
+            ValueError: If ``method`` is not one of :data:`CLEANING_METHODS`, or
+                ``min_reads`` is negative.
         """
         if method not in CLEANING_METHODS:
             raise ValueError(f"method must be one of {CLEANING_METHODS}; got {method!r}")
+        if min_reads < 0:
+            raise ValueError(f"min_reads must be >= 0; got {min_reads}")
         self.method = method
+        self.min_reads = int(min_reads)
 
     def clean(
         self,
@@ -197,11 +210,14 @@ class CleaningProcessor:
         Returns:
             A tuple ``(cleaned_df, report_df, result)``:
 
-            * ``cleaned_df``: a copy of ``abundance`` with the samples' counts cleaned and
+            * ``cleaned_df``: a copy of ``abundance`` with the samples' counts cleaned
+              (blanks, then counts below ``min_reads`` set to 0) and
               a boolean ``in_negative_control`` column (the OTU has reads in any blank).
               The blanks' own columns are unchanged.
             * ``report_df``: one row per biological sample: ``eventID``, ``batch``,
-              ``reads_before``, ``reads_after``, ``n_reads_removed``, ``n_otus_reduced``
+              ``reads_before``, ``reads_after``, ``n_reads_removed`` (total),
+              ``n_reads_below_min`` (of those, removed by ``min_reads``),
+              ``n_otus_reduced``
               (OTUs whose count went down), ``n_otus_removed`` (OTUs that went to 0) and
               ``driving_controls`` ("|"-joined blanks applied to the sample).
             * ``result``: run-level counts.
@@ -314,6 +330,7 @@ class CleaningProcessor:
 
         report_rows: List[Dict[str, object]] = []
         total_removed = 0
+        total_below = 0
         for s in bio_cols:
             sb = batch_of.get(s)
             if sb:
@@ -329,6 +346,9 @@ class CleaningProcessor:
                 after = after.astype(before.dtype)
             else:
                 after = before
+            below = (after > 0) & (after < self.min_reads)
+            n_below = int(after[below].sum())
+            after = after.where(~below, 0)
             reduced = after < before
             n_reads = int((before - after).sum())
             report_rows.append({
@@ -337,17 +357,19 @@ class CleaningProcessor:
                 "reads_before": int(before.sum()),
                 "reads_after": int(after.sum()),
                 "n_reads_removed": n_reads,
+                "n_reads_below_min": n_below,
                 "n_otus_reduced": int(reduced.sum()),
                 "n_otus_removed": int((reduced & (after == 0)).sum()),
                 "driving_controls": "|".join(applicable),
             })
             df[s] = after
             total_removed += n_reads
+            total_below += n_below
 
         report = pd.DataFrame(
             report_rows,
             columns=["eventID", "batch", "reads_before", "reads_after", "n_reads_removed",
-                     "n_otus_reduced", "n_otus_removed", "driving_controls"],
+                     "n_reads_below_min", "n_otus_reduced", "n_otus_removed", "driving_controls"],
         )
         result = CleaningResult(
             method=self.method,
@@ -355,10 +377,13 @@ class CleaningProcessor:
             n_controls=len(control_cols),
             n_samples=len(bio_cols),
             n_otus_flagged=n_otus_flagged,
+            min_reads=self.min_reads,
             total_reads_removed=total_removed,
+            reads_removed_below_min=total_below,
         )
         logger.info(
             f"cleaning ({self.method}): {result.n_controls} control(s), {result.n_samples} "
-            f"sample(s), {n_otus_flagged} OTU(s) flagged, {total_removed} reads removed"
+            f"sample(s), {n_otus_flagged} OTU(s) flagged, {total_removed} reads removed "
+            f"({total_below} of them in counts below {self.min_reads})"
         )
         return df, report, result

@@ -1481,8 +1481,9 @@ class PipelineOrchestrator:
         Reads ``metadata.samples`` when set: its ``samp_category`` column says which
         columns are blanks, and the ``cleaning.batch_by`` column says which samples each
         blank cleans. Without it, blanks are detected by name and every blank cleans every
-        sample (``[WARN]``). Counts are cleaned by ``cleaning.method``; ``cleaning.mode``
-        and ``cleaning.low_read_threshold`` only affect the export.
+        sample (``[WARN]``). Counts are cleaned by ``cleaning.method``, then counts below
+        ``cleaning.min_reads`` are set to 0; ``cleaning.mode`` only affects the
+        export.
 
         Returns:
             Dictionary with ``cleaned_table`` (the cleaned taxonomy CSV) and
@@ -1535,9 +1536,10 @@ class PipelineOrchestrator:
                 # No sheet: blanks by name, no batches, sample columns detected from the table.
                 manifest, batches, sample_cols = None, None, None
 
-            cleaned, report, result = CleaningProcessor(method=self.config.cleaning.method).clean(
-                df, manifest, id_col=id_col, sample_cols=sample_cols, batches=batches
-            )
+            cleaned, report, result = CleaningProcessor(
+                method=self.config.cleaning.method,
+                min_reads=self.config.cleaning.min_reads,
+            ).clean(df, manifest, id_col=id_col, sample_cols=sample_cols, batches=batches)
 
             cleaned_path = (
                 self.config.paths.output
@@ -1705,7 +1707,6 @@ class PipelineOrchestrator:
                 if self.config.cleaning.mode == "remove":
                     logger.info(f"Export: cleaned counts only (cleaning.mode=remove): {cleaned_csv}")
                     long_table = to_long(cleaned_csv)
-                    cleaned_col = "nb_reads"
                 else:
                     logger.info(
                         "Export: original_read_count + cleaned_read_count (cleaning.mode=flag)"
@@ -1713,13 +1714,6 @@ class PipelineOrchestrator:
                     long_table = combine_original_and_cleaned(
                         to_long(taxonomy_csv), to_long(cleaned_csv)
                     )
-                    cleaned_col = "cleaned_read_count"
-                threshold = self.config.cleaning.low_read_threshold
-                long_table["low_read_flag"] = long_table[cleaned_col] < threshold
-                logger.info(
-                    f"Export: low_read_flag = {cleaned_col} < {threshold} "
-                    f"({int(long_table['low_read_flag'].sum())} row(s))"
-                )
 
             long_table.to_csv(output_path, index=False)
             outputs = {"long_csv": output_path}

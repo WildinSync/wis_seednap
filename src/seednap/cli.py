@@ -2453,6 +2453,8 @@ def manifest(
 @click.option("--batch-by", type=str, default="extraction_batch_id", show_default=True,
               help="Column of FIELD_METADATA grouping each blank with its samples; 'all' = "
                    "every blank cleans every sample")
+@click.option("--min-reads", type=click.IntRange(min=0), default=10, show_default=True,
+              help="After the blanks, set sample counts below this to 0 (0 = keep all)")
 @click.option("--id-col", type=str, default=None,
               help="OTU/ASV identifier column in the abundance table (default: first column)")
 @click.option("--report", "report_path", type=click.Path(path_type=Path), default=None,
@@ -2465,6 +2467,7 @@ def clean(
     output: Path,
     method: str,
     batch_by: str,
+    min_reads: int,
     id_col: Optional[str],
     report_path: Optional[Path],
 ) -> None:
@@ -2491,6 +2494,7 @@ def clean(
             (set the OTU to 0 in the sample). Case-insensitive.
         batch_by: Column of FIELD_METADATA grouping each blank with its samples, or
             ``all``.
+        min_reads: After the blanks, sample counts below this are set to 0.
         id_col: OTU/ASV identifier column name in the abundance table. Defaults to the
             first column if omitted.
         report_path: Optional path for the per-sample cleaning report CSV. Defaults to the
@@ -2517,14 +2521,15 @@ def clean(
     console.print(f"  Metadata:  {field_metadata}")
     console.print(f"  Method:    {method}")
     console.print(f"  Batch by:  {batch_by}")
+    console.print(f"  Min reads: {min_reads} (counts below are set to 0)")
     try:
         manifest = migrate_to_manifest(field_metadata, read_elsewhere=(batch_by,))
         batches = read_batch_column(field_metadata, batch_by)
         abundance = pd.read_csv(abundance_csv)
         col = id_col or str(abundance.columns[0])
-        cleaned, report, result = CleaningProcessor(method=method.lower()).clean(
-            abundance, manifest, id_col=col, batches=batches
-        )
+        cleaned, report, result = CleaningProcessor(
+            method=method.lower(), min_reads=min_reads
+        ).clean(abundance, manifest, id_col=col, batches=batches)
     except FileNotFoundError as e:
         print_error(str(e))
         sys.exit(1)

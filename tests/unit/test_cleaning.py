@@ -84,6 +84,32 @@ def test_subtract_removes_blank_count_by_batch(manifest, batches, abundance):
     assert flagged["O1"] and flagged["O2"] and not flagged["O3"]
 
 
+def test_min_reads_zeroes_small_counts_after_blanks(manifest):
+    ab = pd.DataFrame({
+        "sequence": ["O1", "O2", "O3", "O4"],
+        "S1": [15, 9, 20, 10], "S2": [0, 0, 0, 0], "S3": [0, 0, 0, 0],
+        "Bext1": [0, 0, 0, 0], "Bpcr": [10, 0, 0, 0],
+    })
+    df, rep, res = CleaningProcessor(method="subtract", min_reads=10).clean(
+        ab, manifest, id_col="sequence", batches=None
+    )
+    # O1: 15 - 10 (blank) = 5 < 10 -> 0; O2: 9 < 10 untouched by blanks -> 0;
+    # O3 stays; O4 = 10 is not below the threshold, so it stays.
+    assert list(df["S1"]) == [0, 0, 20, 10]
+    assert list(df["Bpcr"]) == [10, 0, 0, 0]  # blanks are never thresholded
+    r = rep.set_index("eventID")
+    assert r.loc["S1", "n_reads_removed"] == 24  # 10 by the blank + 5 + 9 below threshold
+    assert r.loc["S1", "n_reads_below_min"] == 14
+    assert r.loc["S1", "n_otus_removed"] == 2
+    assert res.total_reads_removed == 24 and res.reads_removed_below_min == 14
+    assert res.min_reads == 10
+
+
+def test_negative_min_reads_rejected():
+    with pytest.raises(ValueError):
+        CleaningProcessor(min_reads=-1)
+
+
 def test_subtract_uses_largest_blank(manifest, abundance):
     ab = abundance.copy()
     ab["Bpcr"] = [10, 40, 0]  # both blanks see O2 now: 40 (Bpcr) beats 5 (Bext1)

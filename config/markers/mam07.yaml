@@ -127,7 +127,7 @@ cleaning:
   mode: "flag"                               # flag (original + cleaned counts) | remove (cleaned only)
   method: "subtract"                         # subtract | remove_all
   batch_by: "extraction_batch_id"            # sample-sheet column grouping blanks with samples | all
-  low_read_threshold: 10                     # flag cleaned counts below this
+  min_reads: 10                              # then set counts below this to 0
 
 # Long-format table (one row per feature x sample): used if "export" is in pipeline.steps
 export:
