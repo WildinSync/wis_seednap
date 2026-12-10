@@ -23,6 +23,56 @@ from seednap.utils.taxonomy import TAXONOMIC_RANKS
 
 logger = logging.getLogger(__name__)
 
+# OTU flag column added by the clean step (seednap.steps.cleaning.processor.CONTROL_FLAG_COL).
+CONTROL_FLAG_COL = "in_negative_control"
+# Per-OTU annotation columns: never samples, carried onto every long row.
+_ANNOTATION_COLS = ("ASV_ID", "pident", "is_contaminant_candidate", CONTROL_FLAG_COL)
+
+
+def combine_original_and_cleaned(original: pd.DataFrame, cleaned: pd.DataFrame) -> pd.DataFrame:
+    """Join the long tables before and after cleaning into one with both read counts.
+
+    Every (sequence, eventID) row with reads before cleaning is kept: ``nb_reads`` becomes
+    ``original_read_count`` and ``cleaned_read_count`` is added (0 when cleaning removed
+    all of its reads). ``in_negative_control`` comes from the cleaned table; a row absent
+    from it lost all its reads to a blank, so its OTU is in a negative control (True).
+
+    Args:
+        original: Long table of the uncleaned taxonomy table.
+        cleaned: Long table of the cleaned taxonomy table.
+
+    Returns:
+        The original long table with ``original_read_count``, ``cleaned_read_count`` in
+        place of ``nb_reads``, and ``in_negative_control``.
+
+    Raises:
+        ValueError: A table lacks ``sequence``/``eventID``/``nb_reads``, or a
+            (sequence, eventID) pair is not unique (the rows could not be matched).
+    """
+    keys = ["sequence", "eventID"]
+    for name, table in (("original", original), ("cleaned", cleaned)):
+        missing = [c for c in keys + ["nb_reads"] if c not in table.columns]
+        if missing:
+            raise ValueError(f"{name} long table lacks column(s) {missing}")
+        if table.duplicated(keys).any():
+            raise ValueError(
+                f"{name} long table has repeated (sequence, eventID) pairs, so original and "
+                f"cleaned counts cannot be matched row by row"
+            )
+    keep = keys + ["nb_reads"] + ([CONTROL_FLAG_COL] if CONTROL_FLAG_COL in cleaned.columns else [])
+    right = cleaned[keep].rename(columns={"nb_reads": "cleaned_read_count"})
+    left = original.drop(columns=[CONTROL_FLAG_COL], errors="ignore")
+    out = left.merge(right, on=keys, how="left", validate="one_to_one")
+    dropped = out["cleaned_read_count"].isna()
+    out["cleaned_read_count"] = out["cleaned_read_count"].fillna(0).astype(int)
+    if CONTROL_FLAG_COL in out.columns:
+        out[CONTROL_FLAG_COL] = out[CONTROL_FLAG_COL].where(~dropped, True).astype(bool)
+    out = out.rename(columns={"nb_reads": "original_read_count"})
+    cols = list(out.columns)
+    cols.remove("cleaned_read_count")
+    cols.insert(cols.index("original_read_count") + 1, "cleaned_read_count")
+    return out[cols].reset_index(drop=True)
+
 
 class LongFormatter:
     """
@@ -188,9 +238,7 @@ class LongFormatter:
         # The post-Commit-F BLAST schema includes per-OTU annotations (ASV_ID,
         # pident, is_contaminant_candidate) that must NOT be treated as samples.
         # We identify samples by being numeric and not in the taxonomic / annotation set.
-        non_sample_known = set(taxonomic_cols) | {
-            "ASV_ID", "pident", "is_contaminant_candidate",
-        }
+        non_sample_known = set(taxonomic_cols) | set(_ANNOTATION_COLS)
         sample_cols = [
             col for col in df.columns
             if col not in non_sample_known
@@ -219,9 +267,7 @@ class LongFormatter:
 
         # Carry annotation columns through the melt as id_vars so they survive
         # to the long-format output (per-OTU info should appear on every sample row).
-        annotation_cols = [
-            c for c in ("ASV_ID", "pident", "is_contaminant_candidate") if c in df.columns
-        ]
+        annotation_cols = [c for c in _ANNOTATION_COLS if c in df.columns]
 
         df_long = df.melt(
             id_vars=taxonomic_cols + annotation_cols,
@@ -390,6 +436,8 @@ class LongFormatter:
         # when taxonomy.contaminants was set (else create-gbif defaults the flag to False).
         if "is_contaminant_candidate" in df_long.columns:
             final_cols.append("is_contaminant_candidate")
+        if CONTROL_FLAG_COL in df_long.columns:  # added by the clean step
+            final_cols.append(CONTROL_FLAG_COL)
 
         df_out = df_long[final_cols]
 
@@ -561,6 +609,7 @@ class LongFormatter:
         # Preserve the contaminant annotation so create-gbif can surface contamination_flag
         # (same as from_dada2_rdp); the filter below drops it harmlessly when absent.
         final_cols.append("is_contaminant_candidate")
+        final_cols.append(CONTROL_FLAG_COL)  # added by the clean step
 
         # Only include columns that exist
         final_cols = [col for col in final_cols if col in df_long.columns]

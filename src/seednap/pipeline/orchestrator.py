@@ -40,7 +40,7 @@ from seednap.config.models import PipelineConfig
 from seednap.config.models.operational import VALID_STEPS
 from seednap.pipeline.state import PipelineState
 from seednap.steps.dada2.processor import Dada2Processor
-from seednap.steps.formatting.long_formatter import LongFormatter
+from seednap.steps.formatting.long_formatter import LongFormatter, combine_original_and_cleaned
 from seednap.steps.swarm.processor import SwarmProcessor
 from seednap.steps.taxonomic_assignment.assigner import TaxonomicAssigner
 from seednap.steps.trimming.trimming_pipeline import LigationTrimmer, StandardTrimmer
@@ -1014,9 +1014,9 @@ class PipelineOrchestrator:
             manifest = migrate_to_manifest(
                 Path(src),
                 lab_csv=extra_lab,
-                project_csv=self.config.report.project_metadata,
                 target_gene=self.config.marker.name,
                 primer_forward=self.config.marker.primers.forward,
+                read_elsewhere=(self.config.cleaning.batch_by,),
             )
             df = pd.DataFrame(
                 [{"sample": r.eventID, "library": r.seq_run_id} for r in manifest.rows]
@@ -1269,8 +1269,8 @@ class PipelineOrchestrator:
                 return
             manifest = migrate_to_manifest(
                 Path(field_csv),
-                project_csv=self.config.report.project_metadata,
                 target_gene=marker,
+                read_elsewhere=(self.config.cleaning.batch_by,),
             )
             validate_against_abundance(manifest, abundance)
         except Exception as exc:  # noqa: BLE001 -- validation must never fail the run
@@ -1476,42 +1476,27 @@ class PipelineOrchestrator:
 
     def run_clean(self) -> Dict[str, Path]:
         """Control-decontamination step: clean the taxonomy table against its negative
-        controls (list ``clean`` in pipeline.steps, after a feature step). Needs
-        ``report.sample_metadata`` (the control-identity source). Non-fatal: a problem skips
-        cleaning with a ``[WARN]`` rather than failing the run (export falls back to the
-        uncleaned table).
+        controls (list ``clean`` in pipeline.steps, after taxonomy and before export).
 
-        Negative controls (extraction blanks, PCR blanks) capture contamination that
-        leaked in during lab handling; cleaning subtracts what those controls saw
-        from the real samples so reported detections are not lab artefacts. The
-        cleaning ``mode`` comes from the config's cleaning section.
+        Reads ``metadata.samples`` when set: its ``samp_category`` column says which
+        columns are blanks, and the ``cleaning.batch_by`` column says which samples each
+        blank cleans. Without it, blanks are detected by name and every blank cleans every
+        sample (``[WARN]``). Counts are cleaned by ``cleaning.method``; ``cleaning.mode``
+        and ``cleaning.low_read_threshold`` only affect the export.
 
         Returns:
-            Dictionary with ``cleaned_table`` (the decontaminated CSV) and
-            ``cleaning_report`` (the per-feature cleaning report CSV), or an empty
-            dict when cleaning is skipped (no control metadata) or errors out. On a
-            prior skip/completion, the previously recorded outputs.
+            Dictionary with ``cleaned_table`` (the cleaned taxonomy CSV) and
+            ``cleaning_report`` (the per-sample cleaning report CSV). On a prior
+            completion, the previously recorded outputs.
 
         Raises:
-            None. All failures are caught and recorded as a skipped step with a
-            ``[WARN]``; the run is never failed over cleaning.
+            Exception: Any cleaning error fails the step (the run does not carry on with
+                uncleaned counts while the config asked for cleaning).
         """
         step_name = "clean"
         if not self._should_run_step(step_name):
             step = self.state.get_step(step_name)
             return step.outputs if step else {}
-
-        field_csv = self.config.report.sample_metadata
-        if field_csv is None:
-            self.state.skip_step(
-                step_name,
-                reason="Cleaning needs report.sample_metadata (control identity); skipped",
-            )
-            logger.warning(
-                "[WARN] cleaning: expected=report.sample_metadata for control identity, "
-                "got=none, fallback=cleaning skipped (export uses the uncleaned table)"
-            )
-            return {}
 
         log_pipeline_step(step_name, "start", logger)
         self.state.start_step(step_name)
@@ -1521,29 +1506,37 @@ class PipelineOrchestrator:
 
             from seednap.config.manifest import classify_control
             from seednap.config.manifest_migrate import migrate_to_manifest
-            from seednap.steps.cleaning import CleaningProcessor
+            from seednap.steps.cleaning import CleaningProcessor, read_batch_column
 
+            samples_csv = self.config.metadata.samples
+            if samples_csv is not None and not Path(samples_csv).exists():
+                raise FileNotFoundError(f"metadata.samples not found: {samples_csv}")
             taxo_step = self.state.get_step("taxonomy")
             taxonomy_csv = taxo_step.outputs.get("final_table") if taxo_step else None
             if taxonomy_csv is None:
                 raise ValueError("Cleaning requires a completed taxonomy step with a final_table")
             taxonomy_csv = Path(taxonomy_csv)
 
-            manifest = migrate_to_manifest(
-                Path(field_csv),
-                project_csv=self.config.report.project_metadata,
-                target_gene=self.config.marker.name,
-            )
             df = pd.read_csv(taxonomy_csv)
             id_col = "ASV_ID" if "ASV_ID" in df.columns else str(df.columns[0])
-            manifest_ids = set(manifest.event_ids())
-            sample_cols = [
-                c for c in df.columns
-                if c != id_col and (c in manifest_ids or classify_control(str(c)).is_control)
-            ]
+            if samples_csv is not None:
+                manifest = migrate_to_manifest(
+                    Path(samples_csv),
+                    target_gene=self.config.marker.name,
+                    read_elsewhere=(self.config.cleaning.batch_by,),
+                )
+                batches = read_batch_column(Path(samples_csv), self.config.cleaning.batch_by)
+                manifest_ids = set(manifest.event_ids())
+                sample_cols = [
+                    c for c in df.columns
+                    if c != id_col and (c in manifest_ids or classify_control(str(c)).is_control)
+                ]
+            else:
+                # No sheet: blanks by name, no batches, sample columns detected from the table.
+                manifest, batches, sample_cols = None, None, None
 
-            cleaned, report, result = CleaningProcessor(mode=self.config.cleaning.mode).clean(
-                df, manifest, id_col=id_col, sample_cols=sample_cols
+            cleaned, report, result = CleaningProcessor(method=self.config.cleaning.method).clean(
+                df, manifest, id_col=id_col, sample_cols=sample_cols, batches=batches
             )
 
             cleaned_path = (
@@ -1565,14 +1558,10 @@ class PipelineOrchestrator:
             log_pipeline_step(step_name, "complete", logger)
             return outputs
         except Exception as e:
-            # Cleaning is observational/optional; never fail the run over it.
-            self.state.skip_step(step_name, reason=f"Cleaning error: {e}")
+            self.state.fail_step(step_name, e)
             self._save_state()
-            logger.warning(
-                f"[WARN] cleaning: expected=cleaned table, got=error ({e}), "
-                f"fallback=skipped (export uses the uncleaned table)"
-            )
-            return {}
+            log_pipeline_step(step_name, "error", logger)
+            raise
 
     def _warn_if_export_predates_clean(self, export_step: Optional[Any]) -> None:
         """Warn when an already-completed export predates a (re-)completed clean step.
@@ -1687,13 +1676,13 @@ class PipelineOrchestrator:
                 )
             taxonomy_csv = Path(taxonomy_csv)
 
-            # Prefer the decontaminated table when the cleaning step produced one.
+            # Use the cleaned table when the cleaning step produced one.
+            cleaned_csv: Optional[Path] = None
             clean_step = self.state.get_step("clean")
             if clean_step is not None and clean_step.outputs.get("cleaned_table"):
                 cleaned = Path(clean_step.outputs["cleaned_table"])
                 if cleaned.exists():
-                    logger.info(f"Export using cleaned taxonomy table: {cleaned}")
-                    taxonomy_csv = cleaned
+                    cleaned_csv = cleaned
 
             # Reshape to long format
             formatter = LongFormatter()
@@ -1702,12 +1691,35 @@ class PipelineOrchestrator:
                 / f"{self.config.marker.name}_{self.config.taxonomy.method}_long.csv"
             )
 
-            long_table = formatter.from_method(
-                method=self.config.taxonomy.method,
-                input_path=taxonomy_csv,
-                add_rank=self.config.export.long.add_rank,
-                add_taxon=self.config.export.long.add_taxon,
-            )
+            def to_long(csv: Path) -> Any:
+                return formatter.from_method(
+                    method=self.config.taxonomy.method,
+                    input_path=csv,
+                    add_rank=self.config.export.long.add_rank,
+                    add_taxon=self.config.export.long.add_taxon,
+                )
+
+            if cleaned_csv is None:
+                long_table = to_long(taxonomy_csv)
+            else:
+                if self.config.cleaning.mode == "remove":
+                    logger.info(f"Export: cleaned counts only (cleaning.mode=remove): {cleaned_csv}")
+                    long_table = to_long(cleaned_csv)
+                    cleaned_col = "nb_reads"
+                else:
+                    logger.info(
+                        "Export: original_read_count + cleaned_read_count (cleaning.mode=flag)"
+                    )
+                    long_table = combine_original_and_cleaned(
+                        to_long(taxonomy_csv), to_long(cleaned_csv)
+                    )
+                    cleaned_col = "cleaned_read_count"
+                threshold = self.config.cleaning.low_read_threshold
+                long_table["low_read_flag"] = long_table[cleaned_col] < threshold
+                logger.info(
+                    f"Export: low_read_flag = {cleaned_col} < {threshold} "
+                    f"({int(long_table['low_read_flag'].sum())} row(s))"
+                )
 
             long_table.to_csv(output_path, index=False)
             outputs = {"long_csv": output_path}

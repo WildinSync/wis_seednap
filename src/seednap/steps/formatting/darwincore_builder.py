@@ -142,6 +142,18 @@ class DarwinCoreBuilder:
         # Legacy column renames
         if "filter_code" in results.columns:
             results = results.rename(columns={"filter_code": "eventID"})
+        # A long table exported with cleaning.mode=flag carries original_read_count and
+        # cleaned_read_count instead of nb_reads: occurrences use the cleaned count, and rows
+        # that cleaning emptied are not occurrences.
+        if "nb_reads" not in results.columns and "cleaned_read_count" in results.columns:
+            n_before = len(results)
+            results = results[results["cleaned_read_count"] > 0].rename(
+                columns={"cleaned_read_count": "nb_reads"}
+            )
+            logger.info(
+                f"create-gbif: using cleaned_read_count as nb_reads; {n_before - len(results)} "
+                f"row(s) with 0 reads after cleaning dropped"
+            )
         if "volume" in sample_meta.columns:
             sample_meta = sample_meta.rename(columns={"volume": "samp_size"})
 

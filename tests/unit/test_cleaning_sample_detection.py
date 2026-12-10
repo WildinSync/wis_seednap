@@ -58,7 +58,7 @@ def test_taxonomy_table_auto_detects_only_sample_columns():
     pident_before = list(tax["pident"])
     contam_before = list(tax["is_contaminant_candidate"])
 
-    cleaned, report, result = CleaningProcessor(mode="subtract").clean(
+    cleaned, report, result = CleaningProcessor(method="remove_all").clean(
         tax, manifest, id_col="ASV_ID"
     )
 

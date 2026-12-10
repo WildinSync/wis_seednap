@@ -2447,10 +2447,12 @@ def manifest(
 @click.argument("abundance_csv", type=click.Path(exists=True, path_type=Path))
 @click.argument("field_metadata", type=click.Path(exists=True, path_type=Path))
 @click.argument("output", type=click.Path(path_type=Path))
-@click.option("--mode", type=click.Choice(["flag", "subtract"], case_sensitive=False),
-              default="flag", help="flag (annotate, default) or subtract (remove control reads)")
-@click.option("--project-metadata", type=click.Path(exists=True, path_type=Path), default=None,
-              help="Project metadata CSV (marker -> target_gene)")
+@click.option("--method", type=click.Choice(["subtract", "remove_all"], case_sensitive=False),
+              default="subtract",
+              help="subtract (remove the blank's read count, default) or remove_all (set the OTU to 0)")
+@click.option("--batch-by", type=str, default="extraction_batch_id", show_default=True,
+              help="Column of FIELD_METADATA grouping each blank with its samples; 'all' = "
+                   "every blank cleans every sample")
 @click.option("--id-col", type=str, default=None,
               help="OTU/ASV identifier column in the abundance table (default: first column)")
 @click.option("--report", "report_path", type=click.Path(path_type=Path), default=None,
@@ -2461,40 +2463,34 @@ def clean(
     abundance_csv: Path,
     field_metadata: Path,
     output: Path,
-    mode: str,
-    project_metadata: Optional[Path],
+    method: str,
+    batch_by: str,
     id_col: Optional[str],
     report_path: Optional[Path],
 ) -> None:
     """
     Decontaminate an abundance table against its negative controls.
 
-    Derives control identity (extraction vs PCR blanks, extraction batches) from a FAIRe
-    manifest migrated from FIELD_METADATA, then flags (default) or subtracts control reads:
-    extraction blanks clean their own extraction_ID batch, PCR blanks clean the whole
-    dataset. Standalone and read-only on its inputs; every assumption is logged as a [WARN].
+    Negative controls are the FIELD_METADATA rows with samp_category = negative control
+    (the sample name is used for rows without one). Each blank cleans the samples sharing
+    its value in the --batch-by column; a blank with no value there cleans every sample.
+    Standalone and read-only on its inputs; every assumption is logged as a [WARN].
 
     \b
     ABUNDANCE_CSV:  OTU/ASV x sample table (e.g. 02_swarm/<marker>/otu_table.csv).
-    FIELD_METADATA: per-sample field metadata CSV (metadata_field_*.csv).
+    FIELD_METADATA: per-sample CSV (eventID, samp_category, neg_cont_type, batch column).
     OUTPUT:         path for the cleaned abundance CSV.
-
-    Negative controls (blanks) are samples carried through extraction or PCR with no
-    biological template; any reads they accumulate are contamination, so they mark which
-    OTUs/reads to distrust in real samples. Extraction blanks clean only their own
-    extraction batch; PCR blanks clean the whole dataset. ``flag`` annotates suspect OTUs,
-    ``subtract`` removes the control read counts.
 
     Args:
         ctx: The Click context (carries the global verbose flag, read for traceback depth).
         abundance_csv: OTU/ASV-by-sample abundance table to decontaminate. Must exist.
-        field_metadata: Per-sample field metadata CSV (``metadata_field_*.csv``) from which
-            control identity and extraction batches are derived. Must exist.
+        field_metadata: Per-sample CSV giving control identity (``samp_category``) and
+            the ``batch_by`` column. Must exist.
         output: Path for the cleaned abundance CSV.
-        mode: ``flag`` (annotate suspect OTUs, the default) or ``subtract`` (remove control
-            read counts). Case-insensitive.
-        project_metadata: Optional project metadata CSV (marker -> target_gene). Must exist
-            if given.
+        method: ``subtract`` (remove the blank's read count, the default) or ``remove_all``
+            (set the OTU to 0 in the sample). Case-insensitive.
+        batch_by: Column of FIELD_METADATA grouping each blank with its samples, or
+            ``all``.
         id_col: OTU/ASV identifier column name in the abundance table. Defaults to the
             first column if omitted.
         report_path: Optional path for the per-sample cleaning report CSV. Defaults to the
@@ -2502,7 +2498,7 @@ def clean(
 
     Returns:
         None. Writes the cleaned abundance CSV and the per-sample report, and prints
-        control/sample/flagged-OTU counts (and reads removed in ``subtract`` mode).
+        control/sample/flagged-OTU counts and the reads removed.
 
     Raises:
         SystemExit: Code 1 if an input file is missing, on a value error (e.g. the id
@@ -2512,20 +2508,22 @@ def clean(
     import pandas as pd
 
     from seednap.config.manifest_migrate import migrate_to_manifest
-    from seednap.steps.cleaning import CleaningProcessor
+    from seednap.steps.cleaning import CleaningProcessor, read_batch_column
 
     _add_command_log_file(Path(output).parent, "clean")
 
     console.print("\n[bold]Cleaning abundance table[/bold]")
     console.print(f"  Abundance: {abundance_csv}")
     console.print(f"  Metadata:  {field_metadata}")
-    console.print(f"  Mode:      {mode}")
+    console.print(f"  Method:    {method}")
+    console.print(f"  Batch by:  {batch_by}")
     try:
-        manifest = migrate_to_manifest(field_metadata, project_csv=project_metadata)
+        manifest = migrate_to_manifest(field_metadata, read_elsewhere=(batch_by,))
+        batches = read_batch_column(field_metadata, batch_by)
         abundance = pd.read_csv(abundance_csv)
         col = id_col or str(abundance.columns[0])
-        cleaned, report, result = CleaningProcessor(mode=mode.lower()).clean(
-            abundance, manifest, id_col=col
+        cleaned, report, result = CleaningProcessor(method=method.lower()).clean(
+            abundance, manifest, id_col=col, batches=batches
         )
     except FileNotFoundError as e:
         print_error(str(e))
@@ -2535,7 +2533,7 @@ def clean(
             f"Cleaning failed: {e}. Most often the OTU/ASV id column was not found: by default "
             f"`clean` uses the first column of {abundance_csv} as the id, so pass "
             f"--id-col <name> if the identifier is elsewhere. If the error names the field "
-            f"metadata, fix {field_metadata} (it needs an eventID/samp_name column and ISO-8601 "
+            f"metadata, fix {field_metadata} (it needs a material_sample_id column and ISO-8601 "
             f"dates). This command is read-only on its inputs; correct the named file or flag "
             f"and re-run."
         )
@@ -2556,8 +2554,7 @@ def clean(
 
     console.print(
         f"  {result.n_controls} control(s), {result.n_samples} sample(s), "
-        f"{result.n_otus_flagged} OTU(s) flagged"
-        + (f", {result.total_reads_removed} reads removed" if mode == "subtract" else "")
+        f"{result.n_otus_flagged} OTU(s) flagged, {result.total_reads_removed} reads removed"
     )
     print_success(f"Cleaned table -> {output}")
     print_success(f"Per-sample report -> {rep_path}")
