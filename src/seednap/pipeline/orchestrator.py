@@ -1338,8 +1338,6 @@ class PipelineOrchestrator:
                 state=self.state.model_dump(mode="json"),
                 taxonomy_csv=taxo_csv,
                 otu_table_full=otu_full,
-                field_metadata_csv=self.config.report.sample_metadata,
-                project_metadata_csv=self.config.report.project_metadata,
                 log_file=getattr(self, "_log_file", None),
                 step_summary_df=step_summary_df,
                 demux_summary_df=builder.demux_summary(),

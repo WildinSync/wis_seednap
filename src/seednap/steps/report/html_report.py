@@ -327,8 +327,6 @@ class HTMLReportBuilder:
         state: Optional[Dict[str, object]] = None,
         taxonomy_csv: Optional[Union[str, Path]] = None,
         otu_table_full: Optional[Union[str, Path]] = None,
-        field_metadata_csv: Optional[Union[str, Path]] = None,
-        project_metadata_csv: Optional[Union[str, Path]] = None,
         log_file: Optional[Union[str, Path]] = None,
         max_log_lines: int = 1500,
         step_summary_df: Optional[pd.DataFrame] = None,
@@ -351,8 +349,6 @@ class HTMLReportBuilder:
             state: Pipeline state JSON (used for run date and step timing).
             taxonomy_csv: Optional taxonomy table CSV (enables taxonomy section).
             otu_table_full: Optional full OTU table CSV (enables feature-QC).
-            field_metadata_csv: Optional field metadata CSV (sampling location/dates).
-            project_metadata_csv: Optional project metadata CSV (sequencing/DB).
             log_file: Optional run-log file to embed as a colorized transcript.
             max_log_lines: Threshold above which the run log is truncated.
         """
@@ -365,8 +361,6 @@ class HTMLReportBuilder:
         self.state = state or {}
         self.taxonomy_csv = Path(taxonomy_csv) if taxonomy_csv else None
         self.otu_table_full = Path(otu_table_full) if otu_table_full else None
-        self.field_metadata_csv = Path(field_metadata_csv) if field_metadata_csv else None
-        self.project_metadata_csv = Path(project_metadata_csv) if project_metadata_csv else None
         self.log_file = Path(log_file) if log_file else None
         self.max_log_lines = max_log_lines
         if steps:
@@ -514,42 +508,6 @@ class HTMLReportBuilder:
         counts = (numeric[numeric_cols].fillna(0) > 0).sum(axis=0)
         return counts.astype(int)
 
-    def _read_meta(self, path: Optional[Path], kind: str) -> Optional[pd.DataFrame]:
-        """Load a lab metadata CSV (field or project) as all-string columns.
-
-        Field metadata describes sampling (location, dates, sites, depth);
-        project metadata describes the run (recorder, sequencing method,
-        reference DB). Both feed the Dataset section. Columns are read as
-        strings with no NA coercion and a BOM-tolerant encoding, since lab
-        spreadsheets vary. A missing or unreadable file is logged with
-        ``[WARN]`` and yields ``None`` so that section is simply trimmed.
-
-        Args:
-            path: Path to the metadata CSV, or ``None`` if none was supplied.
-            kind: Short label ("field" or "project") used only in the
-                ``[WARN]`` message.
-
-        Returns:
-            The metadata table (all columns ``str`` dtype) as a ``pd.DataFrame``,
-            or ``None`` if ``path`` is ``None``, missing, or unreadable.
-        """
-        if path is None:
-            return None
-        if not path.exists():
-            logger.warning(f"[WARN] html_report: expected={kind} metadata CSV, got=missing "
-                           f"({path}), fallback=omit it from the dataset section")
-            return None
-        try:
-            # utf-8-sig tolerates a BOM (some lab metadata files carry one).
-            return pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
-        except (pd.errors.EmptyDataError, OSError) as exc:
-            logger.warning(f"[WARN] html_report: expected=readable {kind} metadata, got=unreadable "
-                           f"({path}: {exc}), fallback=omit it from the dataset section")
-            return None
-
-    # ------------------------------------------------------------------ #
-    # Numbers / metadata
-    # ------------------------------------------------------------------ #
     def _n_controls(self) -> int:
         """Count negative-control samples (per ``classify_control``, not just ``blank*``).
 
@@ -945,23 +903,15 @@ class HTMLReportBuilder:
     def _section_dataset(self) -> str:
         """Build the Dataset section: identity and provenance of the run.
 
-        Combines pipeline-configuration facts (dataset name, marker, primers,
-        reference DB, raw-data path) with the optional field metadata (sampling
-        location centroid and span, distinct sites, site/basin/ecosystem names,
-        sampling dates, depth, institution) and project metadata (recorder,
-        sequencing method, assignment notes). Geographic summaries are computed
-        over biological samples only, excluding negative controls. When no
-        metadata is supplied, an explanatory note tells the user which CLI flags
-        to pass.
+        Lists pipeline-configuration facts only (dataset name, marker, primers,
+        reference DB, raw-data path). The report documents the bioinformatic run,
+        so sampling metadata (location, dates, sites) is deliberately left out.
 
         Returns:
-            The Dataset section as an HTML string: either a provenance table
-            (optionally preceded by a note about missing metadata) or, when no
-            facts at all are available, a single instructional paragraph.
+            The Dataset section as an HTML string: a provenance table, or a short
+            note when no provenance was recorded.
         """
         prov: Dict[str, object] = cast(Dict[str, object], self.summary.get("provenance") or {})
-        field = self._read_meta(self.field_metadata_csv, "field")
-        proj = self._read_meta(self.project_metadata_csv, "project")
         rows: List[Tuple[str, str]] = []
 
         def add(label: str, value: object) -> None:
@@ -976,85 +926,17 @@ class HTMLReportBuilder:
                 rows.append((label, str(value)))
 
         add("Dataset", prov.get("dataset_name") or self.marker)
-        # Prefer the project metadata's marker (authoritative, e.g. "teleo") over the
-        # run/dataset name passed on the CLI (e.g. "teleo_rhone").
-        add("Marker", self._proj_val(proj, "marker") or prov.get("marker"))
+        add("Marker", prov.get("marker"))
         if prov.get("primer_fwd") or prov.get("primer_rev"):
             add("Primers", f"{prov.get('primer_fwd', '?')} / {prov.get('primer_rev', '?')} (fwd / rev)")
 
-        # --- field metadata: location, dates, sites, institution ---
-        if field is not None:
-            # biological samples only (drop negative controls) for geography
-            idc = field.columns[0]
-            bio = field[~field[idc].astype(str).map(_is_negative_control)]
-            lat = pd.to_numeric(bio.get("decimalLatitude", pd.Series(dtype=str)), errors="coerce").dropna()
-            lon = pd.to_numeric(bio.get("decimalLongitude", pd.Series(dtype=str)), errors="coerce").dropna()
-            if not lat.empty and not lon.empty:
-                add("Location (lat, lon)",
-                    f"{lat.mean():.4f}, {lon.mean():.4f} centroid "
-                    f"(lat {lat.min():.3f} to {lat.max():.3f}, lon {lon.min():.3f} to {lon.max():.3f})")
-                n_sites = len({(round(a, 4), round(o, 4)) for a, o in zip(lat, lon)})
-                add("Distinct sites", f"{n_sites}")
-            for col, label in (("site_names", "Site names"), ("area_basin", "Area / basin"),
-                               ("ecosystem", "Ecosystem"), ("body", "Water body"),
-                               ("env_medium", "Environment")):
-                if col in field.columns:
-                    vals = sorted({v for v in bio[col].astype(str) if v not in ("", "NA", "nan")})
-                    if vals:
-                        shown = ", ".join(vals[:6]) + (" …" if len(vals) > 6 else "")
-                        add(label, shown)
-            dates = sorted({v for v in bio.get("eventDate", pd.Series(dtype=str)).astype(str)
-                            if v not in ("", "NA", "nan")})
-            if dates:
-                add("Sampling dates", f"{dates[0]} to {dates[-1]}" if len(dates) > 1 else dates[0])
-            depth = pd.to_numeric(bio.get("depth", pd.Series(dtype=str)), errors="coerce").dropna()
-            if not depth.empty:
-                add("Depth (m)", f"{depth.min():g} to {depth.max():g}" if depth.min() != depth.max() else f"{depth.min():g}")
-            for col, label in (("institution", "Institution"), ("laboratory", "Laboratory")):
-                if col in field.columns:
-                    vals = sorted({v for v in field[col].astype(str) if v not in ("", "NA", "nan")})
-                    if vals:
-                        add(label, ", ".join(vals[:3]))
-
-        # --- project metadata: recorder, sequencing, reference DB ---
-        add("Recorded by", self._proj_val(proj, "recordedby"))
-        add("Sequencing", self._proj_val(proj, "seqmet"))
-        add("Reference DB", self._proj_val(proj, "otu_db") or prov.get("reference_db"))
-        add("Assignment", self._proj_val(proj, "identificationRemarks"))
+        add("Reference DB", prov.get("reference_db"))
         add("Raw data", prov.get("raw_data"))
 
         if not rows:
-            return ("<p>No dataset metadata was provided. Pass <code>--field-metadata</code> and "
-                    "<code>--project-metadata</code> (the lab <code>metadata_field_*.csv</code> / "
-                    "<code>metadata_proj_*.csv</code>) to embed sampling location, dates, institution "
-                    "and sequencing provenance here.</p>")
+            return "<p>No run provenance was recorded.</p>"
         body = [[_esc(k), _esc(v)] for k, v in rows]
-        note = ""
-        if field is None and proj is None:
-            note = ("<p>Sampling-location and sequencing metadata were not provided "
-                    "(<code>--field-metadata</code> / <code>--project-metadata</code>); the table below "
-                    "is limited to pipeline-configuration facts.</p>")
-        return note + self._table("Dataset identity and provenance.", ["field", "value"], body)
-
-    @staticmethod
-    def _proj_val(proj: Optional[pd.DataFrame], col: str) -> Optional[str]:
-        """Read one trimmed value from the first row of the project metadata.
-
-        Project metadata is a single-row table, so a field is just the first
-        row's value for that column.
-
-        Args:
-            proj: The project metadata table, or ``None`` if none was loaded.
-            col: The column name to read.
-
-        Returns:
-            The trimmed cell value as a string, or ``None`` if ``proj`` is
-            ``None``/empty, the column is absent, or the value is blank.
-        """
-        if proj is None or col not in proj.columns or proj.empty:
-            return None
-        v = str(proj[col].iloc[0]).strip()
-        return v or None
+        return self._table("Dataset identity and provenance.", ["field", "value"], body)
 
     def _section_read_tracking(self, figs: Dict[str, str]) -> str:
         """Build the Read tracking section: where reads were kept and lost.
