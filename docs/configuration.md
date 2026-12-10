@@ -513,7 +513,7 @@ Negative controls are the rows with `samp_category` = `negative control`; positi
 ### Outputs
 
 - `outputs/<marker>_<method>_cleaned.csv`: the taxonomy table with cleaned sample counts (blanks removed, then counts below `min_reads` set to 0; the blanks' own columns unchanged) and an `in_negative_control` column (True when the OTU/ASV has reads in any blank).
-- `cleaning_report.csv` in the report directory: one row per sample with `batch`, `reads_before`, `reads_after`, `n_reads_removed` (blanks and `min_reads` together), `n_reads_below_min` (of those, removed by `min_reads`), `n_otus_reduced`, `n_otus_removed` (went to 0) and `driving_controls` (the blanks applied).
+- `cleaning_report.csv` in the report directory: one row per sample with `batch`, `reads_before`, `reads_after`, `n_reads_removed` (blanks and `min_reads` together), `n_reads_below_min` (of those, removed by `min_reads`), `n_otus_reduced`, `n_otus_removed` (went to 0), `n_otus_before` / `n_otus_after_blanks` / `n_otus_after` (ASVs/OTUs with reads before cleaning, after the blanks, after `min_reads`) and `driving_controls` (the blanks applied).
 - the long export (`<marker>_<method>_long.csv`) with the count columns set by `mode`, plus `in_negative_control`. `create-gbif` reads either layout, using the cleaned count.
 
 A cleaning error fails the step; the run does not carry on with uncleaned counts.

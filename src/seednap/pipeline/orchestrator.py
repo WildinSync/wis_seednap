@@ -1341,6 +1341,7 @@ class PipelineOrchestrator:
                 log_file=getattr(self, "_log_file", None),
                 step_summary_df=step_summary_df,
                 demux_summary_df=builder.demux_summary(),
+                feature_counts_df=builder.feature_counts_per_sample(),
                 summary={
                     "warn_below_retention_pct": self.config.report.warn_below_retention_pct,
                     "subtitle": f"{len(df)} samples · marker {marker}",

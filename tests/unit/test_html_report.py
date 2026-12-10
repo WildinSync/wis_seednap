@@ -142,3 +142,35 @@ def test_ligation_report_labels_tag_assigned_not_raw(tmp_path):
     assert "tags disagree (discarded)" in section
     assert "% R1 fwd after realign" in section and "100.0%" in section
     assert "<html" in b.render().lower()
+
+
+def test_per_sample_section_shows_asvs_per_step_not_reads(tmp_path):
+    """Per-sample detail: ASVs from merging through cleaning; no read or % columns.
+    A blank is not cleaned (NA in the cleaning columns); a sample with 0 ASVs stays 0."""
+    df = _tracking_df(["S1", "S2", "blank-ext-1"])
+    fc = pd.DataFrame({"sample": ["S1", "S2", "blank-ext-1"],
+                       "merged": [30, 0, 4], "nonchim": [25, 0, 3]})
+    clean = tmp_path / "cleaning_report.csv"
+    pd.DataFrame({"eventID": ["S1"], "n_otus_after_blanks": [22], "n_otus_after": [18]}).to_csv(
+        clean, index=False)
+    state = {"steps": {"clean": {"metadata": {"cleaning": {"min_reads": 10}}}}}
+    b = _builder(df, feature_counts_df=fc, cleaning_report_csv=clean, state=state)
+    table, cols = b._per_sample_features()
+    assert cols == ["merged", "nonchim", "after blanks", "after min_reads (10)"]
+    assert list(table.loc["S1"]) == [30, 25, 22, 18]
+    assert list(table.loc["S2"]) == [0, 0, 0, 0]
+    assert table.loc["blank-ext-1", "nonchim"] == 3
+    assert pd.isna(table.loc["blank-ext-1", "after blanks"])
+    html = b._section_per_sample({})
+    assert "% retained" not in html and "nonchim reads" not in html
+    assert "after min_reads (10)" in html
+
+
+def test_per_sample_section_without_cleaning_stops_at_feature_table():
+    """No cleaning report: the table has only the feature stages and says so."""
+    df = _tracking_df(["S1"])
+    fc = pd.DataFrame({"sample": ["S1"], "merged": [5], "nonchim": [4]})
+    b = _builder(df, feature_counts_df=fc)
+    _, cols = b._per_sample_features()
+    assert cols == ["merged", "nonchim"]
+    assert "not cleaned" in b._section_per_sample({})

@@ -74,7 +74,7 @@ A compact run-level table, one row per step, with two columns:
 - `total_reads`: total reads/read-pairs across all samples after that step (the sum of the per-sample tracking counts).
 - `n_features`: the number of features after that step, i.e. ASVs for the DADA2 path (at `merged` and `nonchim`) and OTUs for SWARM (at `clustered`). Features first exist once a sequence/OTU table is built, so the read-level steps (`raw`/`trimmed`/`filtered`/`denoised`) carry no feature count.
 
-This is the "reads and ASVs/OTUs lost at each step" table commonly reported in eDNA metabarcoding papers. The ASV counts come from a `feature_counts.csv` the DADA2 R step writes (`ncol` of the merged and non-chimeric sequence tables); the OTU count is the number of rows in the SWARM `otu_table.csv`. If a step is measured for some samples but not others, `total_reads` is the sum over the measured samples and a `[WARN]` names the unmeasured ones. The same table is shown in the HTML report's Read-tracking tab.
+This is the "reads and ASVs/OTUs lost at each step" table commonly reported in eDNA metabarcoding papers. The ASV counts come from a `feature_counts.csv` the DADA2 R step writes (`ncol` of the merged and non-chimeric sequence tables); the OTU count is the number of rows in the SWARM `otu_table.csv`. The same counts per sample (DADA2: `feature_counts_per_sample.csv`, the ASVs with reads in each sample in the merged and non-chimeric tables) feed the HTML report's Per-sample detail table, which continues with the counts after the blanks and after `min_reads` from `cleaning_report.csv` when the run was cleaned. If a step is measured for some samples but not others, `total_reads` is the sum over the measured samples and a `[WARN]` names the unmeasured ones. The same table is shown in the HTML report's Read-tracking tab.
 
 ## 🔬 HTML run report
 
@@ -91,7 +91,7 @@ Seven sections are always present; three are conditional on their input data bei
 | 1 | Summary | Run descriptor, abstract, run-summary table | Always |
 | 2 | Dataset | Identity and provenance (see below) | Always |
 | 3 | Read tracking | Read funnel, per-sample retention figures, full table, data-loss warnings | Always |
-| 4 | Per-sample detail | Reads retained, features detected (richness), retention per sample | Always |
+| 4 | Per-sample detail | ASVs/OTUs per sample at each step from feature creation to the end of cleaning (merged, non-chimeric or clustered, after blanks, after `min_reads`) | Always |
 | 5 | Taxonomic assignment | Assignment rate per rank, best-hit identity distribution, detected species, top genera | Only if a taxonomy table is present |
 | 6 | OTU / feature QC | Chimera classification and sequence-length distribution | Only on the SWARM path (full OTU table present) |
 | 7 | Controls & contamination | Features detected in negative controls | Always |
@@ -103,7 +103,7 @@ The numbering above is the maximum (at-most-ten) layout. The Taxonomic-assignmen
 
 A few terms used in these sections: *richness* is the number of distinct features (ASVs or OTUs) detected in a sample; *best-hit identity* is the BLAST percent identity of a feature's top reference match (higher means a closer match to a known sequence); *occupancy* is the number of biological samples a species was detected in. A feature with no usable taxonomy is reported as `Unassigned` and is never counted as a real taxon.
 
-Figures use a publication style (Computer Modern serif via matplotlib, a restrained grey + single sea-green accent palette). For runs with more than 50 samples, the per-sample bar charts (retention and richness) become distribution histograms instead, since one bar per sample would be unreadably tall; the tables still list every sample.
+Figures use a publication style (Computer Modern serif via matplotlib, a restrained grey + single sea-green accent palette). For runs with more than 50 samples, the per-sample bar charts (retention, and ASVs/OTUs per sample) become distribution histograms instead, since one bar per sample would be unreadably tall; the tables still list every sample.
 
 > [!WARNING]
 > `matplotlib` is a required runtime dependency (a normal `pip install` always pulls it). If a custom or minimal install lacks it, figure rendering fails: the report still renders with text and tables but no charts, and emits a `[WARN]`. Do not treat matplotlib as optional.

@@ -15,6 +15,7 @@
 #   seqtab.rds, seqtab_clean.csv, seqtab_clean.rds, seqtab_clean_t.csv,
 #   track_reads.csv (per-sample read counts per step),
 #   feature_counts.csv (run-level ASV counts at merge/nonchim stages),
+#   feature_counts_per_sample.csv (per-sample ASV counts at the same stages),
 #   corresp_seq.csv (ASV id -> sequence), query.fasta (for ecotag/blast),
 #   plus per-sample QC PNGs under the QC/ subdir.
 options(bitmapType = "cairo")
@@ -329,6 +330,29 @@ feature_counts <- data.frame(
 )
 write.csv(feature_counts, file.path(marker_dir, "feature_counts.csv"), row.names = FALSE)
 cat("[INFO] Wrote feature counts:", file.path(marker_dir, "feature_counts.csv"), "\n")
+
+# Per-sample ASV counts at the same stages (ASVs with at least one read in the sample),
+# for the report's per-sample table. A sample absent from a table (all reads lost
+# before it) has 0 ASVs there.
+asvs_in <- function(tab) {
+  n <- setNames(integer(length(samp)), samp)
+  if (ncol(tab) > 0) {
+    have <- intersect(samp, rownames(tab))
+    n[have] <- as.integer(rowSums(tab[have, , drop = FALSE] > 0))
+  }
+  n
+}
+feature_counts_ps <- data.frame(
+  sample  = samp,
+  merged  = asvs_in(st1),
+  nonchim = asvs_in(seqtab),
+  row.names = NULL,
+  stringsAsFactors = FALSE
+)
+write.csv(feature_counts_ps, file.path(marker_dir, "feature_counts_per_sample.csv"),
+          row.names = FALSE)
+cat("[INFO] Wrote per-sample feature counts:",
+    file.path(marker_dir, "feature_counts_per_sample.csv"), "\n")
 
 # Output a fasta for ecotag and blast
 df_seq <- data.frame(sequence = colnames(seqtab))

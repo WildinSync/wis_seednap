@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pairs and the tag-assigned pairs instead of calling the latter "raw".
 - Report: the Controls and contamination table shows each feature's ID and
   sequence.
+- Report: the Per-sample detail table now gives the number of ASVs/OTUs per
+  sample at each step from where they are created to the end of cleaning
+  (DADA2: `merged`, `nonchim`; SWARM: `clustered`; then after the blanks and
+  after `min_reads`). The read counts and % retained columns were removed
+  from it (they are in the Read tracking table). The DADA2 step writes the
+  per-sample counts to `feature_counts_per_sample.csv`; for a run made before
+  that file existed, `nonchim` is taken from `seqtab_clean.csv`.
 - Error-explainability module with a `seednap explain` command: errors carry
   stable codes and actionable what / why / how-to-fix detail, and the codes can
   be looked up from the CLI.
@@ -73,8 +80,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New `cleaning.min_reads` (default 10): after the blanks, a
     sample's count below the threshold is set to 0. The cleaned count
     (`cleaned_read_count`, or `nb_reads` with `mode: remove`) includes both.
-  - `cleaning_report.csv` gains `batch`, `n_otus_reduced` and
-    `n_reads_below_min`.
+  - `cleaning_report.csv` gains `batch`, `n_otus_reduced`,
+    `n_reads_below_min`, and the ASVs/OTUs with reads per sample before
+    cleaning, after the blanks and after `min_reads` (`n_otus_before`,
+    `n_otus_after_blanks`, `n_otus_after`).
   - `seednap clean`: `--mode` is replaced by `--method` and `--batch-by`;
     new `--min-reads` (default 10).
   - `create-gbif` accepts a long table with `cleaned_read_count`.

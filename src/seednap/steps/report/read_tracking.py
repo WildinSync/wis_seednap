@@ -952,6 +952,70 @@ class ReadTrackingBuilder:
             )
         return pd.DataFrame(rows, columns=["step", "total_reads", "n_features"])
 
+    def feature_counts_per_sample(self) -> Optional[pd.DataFrame]:
+        """Per-sample feature counts (ASVs/OTUs with at least one read) at each feature stage.
+
+        DADA2: ``feature_counts_per_sample.csv`` written by ``dada2_process.R`` (columns
+        ``merged`` and ``nonchim``). A run made before that file existed falls back to the
+        non-chimeric table ``seqtab_clean.csv`` for ``nonchim`` (``merged`` is then absent),
+        with a ``[WARN]``. SWARM: the number of OTUs with reads in each sample column of
+        ``otu_table.csv`` (column ``clustered``).
+
+        Returns:
+            DataFrame with a ``sample`` column and one integer column per stage, or ``None``
+            when no source is available (each such case raises a ``[WARN]``).
+        """
+        if self.dada2_dir is not None:
+            ps = self.dada2_dir / "feature_counts_per_sample.csv"
+            if ps.exists():
+                try:
+                    df = pd.read_csv(ps)
+                    df["sample"] = df["sample"].astype(str)
+                    return df
+                except (pd.errors.EmptyDataError, OSError, KeyError) as exc:
+                    logger.warning(
+                        f"[WARN] feature_counts_per_sample: expected=readable {ps.name}, "
+                        f"got=unreadable ({exc}), fallback=seqtab_clean.csv for nonchim only",
+                    )
+            st = self.dada2_dir / "seqtab_clean.csv"
+            if not st.exists():
+                logger.warning(
+                    f"[WARN] feature_counts_per_sample: expected={ps.name} or seqtab_clean.csv "
+                    f"in {self.dada2_dir}, got=neither, fallback=no per-sample ASV counts",
+                )
+                return None
+            logger.warning(
+                f"[WARN] feature_counts_per_sample: expected={ps.name}, got=missing (run made "
+                f"before it existed), fallback=nonchim ASVs from seqtab_clean.csv, merged NA",
+            )
+            try:
+                tab = pd.read_csv(st, index_col=0)
+            except (pd.errors.EmptyDataError, OSError) as exc:
+                logger.warning(
+                    f"[WARN] feature_counts_per_sample: expected=readable seqtab_clean.csv, "
+                    f"got=unreadable ({exc}), fallback=no per-sample ASV counts",
+                )
+                return None
+            n = (tab.apply(pd.to_numeric, errors="coerce").fillna(0) > 0).sum(axis=1)
+            return pd.DataFrame({"sample": n.index.astype(str), "nonchim": n.values.astype(int)})
+        if self.swarm_otu_table is not None and self.swarm_otu_table.exists():
+            try:
+                otu = pd.read_csv(self.swarm_otu_table)
+            except (pd.errors.EmptyDataError, OSError) as exc:
+                logger.warning(
+                    f"[WARN] feature_counts_per_sample: expected=readable OTU table, "
+                    f"got=unreadable ({self.swarm_otu_table}: {exc}), fallback=no OTU counts",
+                )
+                return None
+            num = otu.apply(pd.to_numeric, errors="coerce")
+            meta = {"OTU", "OTU_ID", "total", "cloud", "amplicon", "length", "abundance",
+                    "chimera", "spread"}
+            cols = [c for c in num.columns if c not in meta and num[c].notna().any()]
+            n = (num[cols].fillna(0) > 0).sum(axis=0)
+            return pd.DataFrame({"sample": [str(c) for c in n.index],
+                                 "clustered": n.values.astype(int)})
+        return None
+
     def write_step_summary(
         self, output_dir: Union[str, Path], summary_df: Optional[pd.DataFrame] = None
     ) -> Path:

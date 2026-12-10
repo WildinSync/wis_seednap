@@ -2210,6 +2210,9 @@ def report(
                 log_file=log_file,
                 step_summary_df=step_summary_df,
                 demux_summary_df=demux_summary_df,
+                feature_counts_df=builder.feature_counts_per_sample(),
+                cleaning_report_csv=(report_dir / "cleaning_report.csv"
+                                     if (report_dir / "cleaning_report.csv").exists() else None),
                 summary={
                     "warn_below_retention_pct": warn_retention,
                     "subtitle": f"{len(df)} samples · marker {marker}",

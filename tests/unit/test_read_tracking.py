@@ -461,3 +461,33 @@ def test_report_config_defaults_and_strictness():
 def test_report_output_dir_expands_and_overrides(tmp_path):
     c = ReportConfig(output_dir=str(tmp_path / "reports"))
     assert c.output_dir == (tmp_path / "reports").resolve()
+
+
+def test_feature_counts_per_sample_dada2(tmp_path):
+    """DADA2: per-sample ASV counts come from feature_counts_per_sample.csv."""
+    d2 = tmp_path / "02_dada2"; d2.mkdir()
+    pd.DataFrame({"sample": ["S1", "S2"], "merged": [12, 0], "nonchim": [10, 0]}).to_csv(
+        d2 / "feature_counts_per_sample.csv", index=False)
+    fc = ReadTrackingBuilder("m", logs_dir=tmp_path, dada2_dir=d2).feature_counts_per_sample()
+    fc = fc.set_index("sample")
+    assert fc.loc["S1", "merged"] == 12 and fc.loc["S1", "nonchim"] == 10
+    assert fc.loc["S2", "nonchim"] == 0
+
+
+def test_feature_counts_per_sample_falls_back_to_seqtab(tmp_path):
+    """An older DADA2 run (no per-sample file): nonchim from seqtab_clean.csv, no merged."""
+    d2 = tmp_path / "02_dada2"; d2.mkdir()
+    pd.DataFrame({"ACGT": [5, 0], "TTGA": [3, 1], "GGCC": [0, 0]},
+                 index=["S1", "S2"]).to_csv(d2 / "seqtab_clean.csv")
+    fc = ReadTrackingBuilder("m", logs_dir=tmp_path, dada2_dir=d2).feature_counts_per_sample()
+    assert list(fc.columns) == ["sample", "nonchim"]
+    assert dict(zip(fc["sample"], fc["nonchim"])) == {"S1": 2, "S2": 1}
+
+
+def test_feature_counts_per_sample_swarm(tmp_path):
+    """SWARM: OTUs with reads per sample column of otu_table.csv."""
+    otu = tmp_path / "otu_table.csv"
+    pd.DataFrame({"sequence": ["A", "C", "G"], "S1": [1, 0, 4], "S2": [0, 0, 7]}).to_csv(
+        otu, index=False)
+    fc = ReadTrackingBuilder("m", logs_dir=tmp_path, swarm_otu_table=otu).feature_counts_per_sample()
+    assert dict(zip(fc["sample"], fc["clustered"])) == {"S1": 2, "S2": 1}

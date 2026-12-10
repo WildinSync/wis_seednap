@@ -218,7 +218,9 @@ class CleaningProcessor:
               ``reads_before``, ``reads_after``, ``n_reads_removed`` (total),
               ``n_reads_below_min`` (of those, removed by ``min_reads``),
               ``n_otus_reduced``
-              (OTUs whose count went down), ``n_otus_removed`` (OTUs that went to 0) and
+              (OTUs whose count went down), ``n_otus_removed`` (OTUs that went to 0),
+              ``n_otus_before`` / ``n_otus_after_blanks`` / ``n_otus_after`` (OTUs with
+              reads before cleaning, after the blanks, and after ``min_reads``) and
               ``driving_controls`` ("|"-joined blanks applied to the sample).
             * ``result``: run-level counts.
 
@@ -346,6 +348,7 @@ class CleaningProcessor:
                 after = after.astype(before.dtype)
             else:
                 after = before
+            n_otus_after_blanks = int((after > 0).sum())
             below = (after > 0) & (after < self.min_reads)
             n_below = int(after[below].sum())
             after = after.where(~below, 0)
@@ -360,6 +363,9 @@ class CleaningProcessor:
                 "n_reads_below_min": n_below,
                 "n_otus_reduced": int(reduced.sum()),
                 "n_otus_removed": int((reduced & (after == 0)).sum()),
+                "n_otus_before": int((before > 0).sum()),
+                "n_otus_after_blanks": n_otus_after_blanks,
+                "n_otus_after": int((after > 0).sum()),
                 "driving_controls": "|".join(applicable),
             })
             df[s] = after
@@ -369,7 +375,8 @@ class CleaningProcessor:
         report = pd.DataFrame(
             report_rows,
             columns=["eventID", "batch", "reads_before", "reads_after", "n_reads_removed",
-                     "n_reads_below_min", "n_otus_reduced", "n_otus_removed", "driving_controls"],
+                     "n_reads_below_min", "n_otus_reduced", "n_otus_removed", "n_otus_before",
+                     "n_otus_after_blanks", "n_otus_after", "driving_controls"],
         )
         result = CleaningResult(
             method=self.method,

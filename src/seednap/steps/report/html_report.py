@@ -331,6 +331,8 @@ class HTMLReportBuilder:
         max_log_lines: int = 1500,
         step_summary_df: Optional[pd.DataFrame] = None,
         demux_summary_df: Optional[pd.DataFrame] = None,
+        feature_counts_df: Optional[pd.DataFrame] = None,
+        cleaning_report_csv: Optional[Union[str, Path]] = None,
     ) -> None:
         """Collect the inputs for one run report.
 
@@ -346,6 +348,11 @@ class HTMLReportBuilder:
             demux_summary_df: Optional per-library tag assignment (library,
                 read_pairs, assigned, pct_assigned); when given and non-empty, a
                 demultiplexing table is shown.
+            feature_counts_df: Optional per-sample feature counts (``sample`` plus one
+                column per feature stage: ``merged``/``nonchim`` for DADA2, ``clustered``
+                for SWARM), from ``ReadTrackingBuilder.feature_counts_per_sample``.
+            cleaning_report_csv: Optional ``cleaning_report.csv``; when omitted, the path
+                recorded by the ``clean`` step in ``state`` is used, if any.
             state: Pipeline state JSON (used for run date and step timing).
             taxonomy_csv: Optional taxonomy table CSV (enables taxonomy section).
             otu_table_full: Optional full OTU table CSV (enables feature-QC).
@@ -358,6 +365,9 @@ class HTMLReportBuilder:
         self.summary = summary or {}
         self.step_summary_df = step_summary_df
         self.demux_summary_df = demux_summary_df
+        self.feature_counts_df = feature_counts_df
+        self.cleaning_report_csv = Path(cleaning_report_csv) if cleaning_report_csv else None
+        self._per_sample_cache: Optional[Tuple[pd.DataFrame, List[str]]] = None
         self.state = state or {}
         self.taxonomy_csv = Path(taxonomy_csv) if taxonomy_csv else None
         self.otu_table_full = Path(otu_table_full) if otu_table_full else None
@@ -507,6 +517,108 @@ class HTMLReportBuilder:
             return None
         counts = (numeric[numeric_cols].fillna(0) > 0).sum(axis=0)
         return counts.astype(int)
+
+    def _clean_state(self) -> Dict[str, Any]:
+        """Return the ``clean`` step entry of the state JSON (``{}`` when absent)."""
+        steps = self.state.get("steps") if isinstance(self.state, dict) else None
+        entry = steps.get("clean") if isinstance(steps, dict) else None
+        return entry if isinstance(entry, dict) else {}
+
+    def _cleaning_report(self) -> Optional[pd.DataFrame]:
+        """Load the per-sample cleaning report (blanks, then ``min_reads``), if the run cleaned.
+
+        Returns:
+            The report indexed by ``eventID``, or ``None`` when the run has no cleaning
+            report or it lacks the per-sample feature columns (a run made before they
+            existed; logged with ``[WARN]``).
+        """
+        path = self.cleaning_report_csv
+        if path is None:
+            out = (self._clean_state().get("outputs") or {}).get("cleaning_report")
+            path = Path(out) if out else None
+        if path is None:
+            return None
+        if not path.exists():
+            logger.warning(f"[WARN] html_report: expected=cleaning report, got=missing ({path}), "
+                           f"fallback=per-sample table without the cleaning stages")
+            return None
+        try:
+            rep_df = pd.read_csv(path)
+        except (pd.errors.EmptyDataError, OSError) as exc:
+            logger.warning(f"[WARN] html_report: expected=readable cleaning report, got=unreadable "
+                           f"({path}: {exc}), fallback=per-sample table without the cleaning stages")
+            return None
+        need = {"eventID", "n_otus_after_blanks", "n_otus_after"}
+        if not need <= set(rep_df.columns):
+            logger.warning(f"[WARN] html_report: expected=cleaning report with {sorted(need)}, "
+                           f"got=older format ({path}), fallback=per-sample table without the "
+                           f"cleaning stages (re-run the clean step to add them)")
+            return None
+        return rep_df.set_index(rep_df["eventID"].astype(str))
+
+    def _min_reads(self) -> Optional[int]:
+        """``cleaning.min_reads`` of the run, from the clean step's state metadata."""
+        meta = (self._clean_state().get("metadata") or {}).get("cleaning") or {}
+        v = meta.get("min_reads")
+        return int(v) if v is not None else None
+
+    def _per_sample_features(self) -> Tuple[pd.DataFrame, List[str]]:
+        """Per-sample feature counts at each stage, from feature creation to cleaning.
+
+        Stages: ``merged`` and ``nonchim`` (DADA2) or ``clustered`` (SWARM) from
+        ``feature_counts_df``, then, when the run was cleaned, the counts after the blanks
+        and after ``min_reads``. Without ``feature_counts_df`` the final feature stage falls
+        back to the richness of the taxonomy / OTU table (``[WARN]``). A sample with 0
+        features at one stage has 0 at every later stage. A negative control is not
+        cleaned, so its cleaning cells are NA.
+
+        Returns:
+            ``(table, labels)``: a DataFrame indexed by sample (the read-tracking samples
+            first) with one nullable-integer column per stage, and the column labels.
+        """
+        if self._per_sample_cache is not None:
+            return self._per_sample_cache
+        samples = [str(x) for x in self.df.get("sample", pd.Series(dtype=str))]
+        cols: Dict[str, pd.Series] = {}
+        fc = self.feature_counts_df
+        if fc is not None and not fc.empty and "sample" in fc.columns:
+            fc = fc.set_index(fc["sample"].astype(str))
+            for c in fc.columns:
+                if c != "sample":
+                    cols[c] = pd.to_numeric(fc[c], errors="coerce")
+        else:
+            rich = self._richness()
+            if rich is not None:
+                logger.warning("[WARN] html_report: expected=per-sample feature counts per stage, "
+                               "got=none, fallback=final-stage counts from the feature table")
+                cols["nonchim" if self.is_dada2 else "clustered"] = rich.astype(float)
+        clean = self._cleaning_report()
+        if clean is not None and cols:
+            mr = self._min_reads()
+            cols["after blanks"] = pd.to_numeric(clean["n_otus_after_blanks"], errors="coerce")
+            if mr is None or mr > 0:
+                lab = f"after min_reads ({mr})" if mr is not None else "after min_reads"
+                cols[lab] = pd.to_numeric(clean["n_otus_after"], errors="coerce")
+        index = samples + [s for c in cols.values() for s in c.index if s not in samples]
+        index = list(dict.fromkeys(index))
+        table = pd.DataFrame(index=index)
+        prev: Optional[str] = None
+        for name, ser in cols.items():
+            col = ser.reindex(index)
+            if prev is not None:
+                # Nothing left at the previous stage: 0 here too, not NA.
+                col = col.where(~(table[prev] == 0), 0)
+            table[name] = col.astype("Int64")
+            prev = name
+        if self.is_dada2 and self.final_step in self.df.columns and samples:
+            # A sample whose reads all failed before the feature table has no column there.
+            reads = pd.to_numeric(self.df.set_index(self.df["sample"].astype(str))
+                                  .get(self.final_step), errors="coerce")
+            zero = reads.reindex(index) == 0
+            for name in table.columns:
+                table[name] = table[name].mask(zero & table[name].isna(), 0)
+        self._per_sample_cache = (table, list(table.columns))
+        return self._per_sample_cache
 
     def _n_controls(self) -> int:
         """Count negative-control samples (per ``classify_control``, not just ``blank*``).
@@ -827,8 +939,9 @@ class HTMLReportBuilder:
                     ax.set_xlim(0, 100); ax.set_xlabel("reads retained (%)")
                     figs["retention"] = emit(fig)
 
-            # Per-sample feature richness (OTUs/ASVs detected per sample).
-            rich = self._richness()
+            # Per-sample feature count at the last stage (after cleaning when the run cleaned).
+            ps, ps_cols = self._per_sample_features()
+            rich = ps[ps_cols[-1]].dropna().astype(int) if ps_cols else None
             if rich is not None and not rich.empty and rich.sum() > 0:
                 feat = "ASVs" if self.is_dada2 else "OTUs"
                 if len(rich) <= 50:
@@ -837,14 +950,14 @@ class HTMLReportBuilder:
                     ax.barh(range(len(order)), order.values, color=GREY, height=.7)
                     ax.set_yticks(range(len(order)))
                     ax.set_yticklabels([str(s) for s in order.index], fontsize=7)
-                    ax.set_xlabel(f"{feat} detected"); ax.set_title(f"Per-sample richness ({feat} detected)")
+                    ax.set_xlabel(f"{feat}"); ax.set_title(f"{feat} per sample ({ps_cols[-1]})")
                     for i, v in enumerate(order.values):
                         ax.text(v, i, f" {int(v):,}", va="center", fontsize=6.5, color=INK)
                 else:
                     fig, ax = plt.subplots(figsize=(5.5, 2.7))
                     ax.hist(rich.values, bins=30, color=GREY, edgecolor="white")
-                    ax.set_xlabel(f"{feat} detected"); ax.set_ylabel("samples")
-                    ax.set_title(f"Richness distribution (n={len(rich)})")
+                    ax.set_xlabel(f"{feat} ({ps_cols[-1]})"); ax.set_ylabel("samples")
+                    ax.set_title(f"{feat} per sample, distribution (n={len(rich)})")
                 figs["richness"] = emit(fig)
 
             tax = self._tax()
@@ -1109,15 +1222,13 @@ class HTMLReportBuilder:
         return self._table(caption, headers, rows, scroll=True)
 
     def _section_per_sample(self, figs: Dict[str, str]) -> str:
-        """Build the Per-sample detail section: sequencing yield per sample.
+        """Build the Per-sample detail section: features per sample at each stage.
 
-        Reports, for each sample, the reads retained to the final stage, the
-        number of features (ASVs/OTUs) detected, and the overall retention
-        percentage, plus the richness figure when a per-sample feature table is
-        available. Negative controls are flagged and are expected to yield
-        little. When richness cannot be computed (no feature table), a
-        ``[WARN]`` is logged and the section falls back to reads and retention
-        only.
+        One column per stage from where features (ASVs/OTUs) first exist to the end of
+        cleaning: merged and non-chimeric (DADA2) or clustered (SWARM), then after the
+        blanks and after ``min_reads`` when the run was cleaned. Read counts are in the
+        Read tracking section, not repeated here. Negative controls are flagged; they are
+        not cleaned, so their cleaning cells are NA.
 
         Args:
             figs: Mapping of figure key to base64 PNG from :meth:`_make_figures`;
@@ -1127,50 +1238,45 @@ class HTMLReportBuilder:
             The Per-sample detail section as an HTML string.
         """
         feat = "ASVs" if self.is_dada2 else "OTUs"
-        rich = self._richness()
-        parts = [f"<p>Sequencing yield per sample: reads retained to the {self.final_step} stage, "
-                 f"the number of {feat} detected (features with at least one read), and overall "
-                 f"retention. Negative controls (identified by the manifest control-naming "
-                 f"conventions) are expected to yield little.</p>"]
-        rcap = (f"{feat} detected per sample." if rich is not None
-                else f"{feat} richness was unavailable (no per-sample feature table).")
-        if rich is not None:
-            parts.append(self._fig(figs.get("richness"), rcap))
-        else:
-            logger.warning("[WARN] html_report: expected=per-sample richness, got=no feature "
-                           "table, fallback=reads/retention only")
-            parts.append(f"<p>{rcap}</p>")
+        table, cols = self._per_sample_features()
+        if not cols:
+            logger.warning("[WARN] html_report: expected=per-sample feature counts, got=none, "
+                           "fallback=section shows a note only")
+            return (f"<p>Per-sample {feat} counts are unavailable for this run (no per-sample "
+                    f"feature table was found). Read counts per sample are in the Read "
+                    f"tracking section.</p>")
+        desc = {
+            "merged": f"{feat} after merging the read pairs (where {feat} are first tabulated)",
+            "nonchim": "after chimera removal",
+            "clustered": "OTUs after SWARM clustering",
+            "after blanks": "after removing the reads found in the blanks",
+        }
+        steps_txt = []
+        for c in cols:
+            if c.startswith("after min_reads"):
+                mr = self._min_reads()
+                steps_txt.append(f"after setting counts below {mr} reads to 0" if mr is not None
+                                 else "after setting counts below min_reads to 0")
+            else:
+                steps_txt.append(desc.get(c, c))
+        parts = [f"<p>Number of {feat} with at least one read in each sample, at each step "
+                 f"from where {feat} are created to the end of cleaning: "
+                 f"{'; '.join(f'<i>{_esc(c)}</i>: {t}' for c, t in zip(cols, steps_txt))}. "
+                 f"Read counts per sample are in the Read tracking section.</p>"]
+        if not any(c.startswith("after") for c in cols):
+            parts.append("<p>This run was not cleaned against its blanks (no cleaning report), "
+                         "so the table stops at the feature table.</p>")
+        parts.append(self._fig(figs.get("richness"), f"{feat} per sample ({_esc(cols[-1])})."))
+        na = '<span class="na">NA</span>'
         rows = []
-        for _, r in self.df.iterrows():
-            sample = str(r["sample"])
+        for sample, r in table.iterrows():
             is_ctrl = _is_negative_control(sample)
             name = f'<span class="flag-low">{_esc(sample)}</span>' if is_ctrl else _esc(sample)
-            reads = r.get(self.final_step)
-            reads_c = '<span class="na">NA</span>' if pd.isna(reads) else f"{int(reads):,}"
-            if rich is not None:
-                rv = rich.get(sample)
-                if rv is not None:
-                    rich_c = f"{int(rv):,}"
-                elif not pd.isna(reads) and int(reads) == 0:
-                    # Zero reads reached the final step, so the sample carries no
-                    # feature-table column: genuinely zero features, not a join miss.
-                    rich_c = "0"
-                else:
-                    logger.warning(
-                        f"[WARN] html_report: expected=per-sample richness for "
-                        f"{sample}, got=no matching feature-table column, "
-                        f"fallback=NA (read_tracking/richness sample-name join miss)"
-                    )
-                    rich_c = '<span class="na">NA</span>'
-            else:
-                rich_c = '<span class="na">NA</span>'
-            pr = r.get("pct_retained")
-            pr_c = "NA" if pd.isna(pr) else f"{pr:.1f}%"
-            rows.append([name, reads_c, rich_c, pr_c])
-        parts.append(self._table(
-            f"Per-sample reads, {feat} detected, and retention. Controls are flagged with an asterisk.",
-            ["sample", f"{self.final_step} reads", f"{feat} detected", "% retained"],
-            rows, scroll=True))
+            rows.append([name] + [na if pd.isna(r[c]) else f"{int(r[c]):,}" for c in cols])
+        cap = (f"{feat} per sample at each step. Negative controls are flagged with an asterisk"
+               + ("; they are not cleaned, so their cleaning columns are NA." if
+                  any(c.startswith("after") for c in cols) else "."))
+        parts.append(self._table(cap, ["sample", *cols], rows, scroll=True))
         return "\n".join(p for p in parts if p)
 
     def _section_taxonomy(self, figs: Dict[str, str]) -> Optional[str]:

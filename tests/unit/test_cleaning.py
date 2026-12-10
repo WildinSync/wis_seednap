@@ -101,6 +101,10 @@ def test_min_reads_zeroes_small_counts_after_blanks(manifest):
     assert r.loc["S1", "n_reads_removed"] == 24  # 10 by the blank + 5 + 9 below threshold
     assert r.loc["S1", "n_reads_below_min"] == 14
     assert r.loc["S1", "n_otus_removed"] == 2
+    # ASVs with reads: 4 before, still 4 after the blank (O1 15 -> 5), 2 after min_reads.
+    assert r.loc["S1", "n_otus_before"] == 4
+    assert r.loc["S1", "n_otus_after_blanks"] == 4
+    assert r.loc["S1", "n_otus_after"] == 2
     assert res.total_reads_removed == 24 and res.reads_removed_below_min == 14
     assert res.min_reads == 10
 
