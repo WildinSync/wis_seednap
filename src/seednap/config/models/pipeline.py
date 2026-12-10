@@ -4,11 +4,14 @@ from typing import Any
 
 from pydantic import Field, model_validator
 
+from seednap.utils.logging import get_logger
+
 from seednap.config.models.base import StrictModel
 from seednap.config.models.dada2 import Dada2Config
 from seednap.config.models.input import (
     DemultiplexConfig,
     MarkerConfig,
+    MetadataConfig,
     PathsConfig,
 )
 from seednap.config.models.operational import (
@@ -23,6 +26,14 @@ from seednap.config.models.outputs import (
 from seednap.config.models.swarm import SwarmConfig
 from seednap.config.models.taxonomy import TaxonomicAssignmentConfig
 from seednap.config.models.trimming import TrimmingConfig
+
+logger = get_logger(__name__)
+
+# Old location of each sample-sheet path -> its key under `metadata:`.
+_MOVED_METADATA_KEYS = (
+    ("demultiplex", "metadata", "demultiplexing"),
+    ("report", "sample_metadata", "samples"),
+)
 
 
 # ===========================================================================
@@ -40,6 +51,7 @@ class PipelineConfig(StrictModel):
     Attributes:
         marker: Marker identity and primers (required).
         paths: Raw input, output, and log directories.
+        metadata: Sample sheets (per-sample CSV, demultiplexing tag sheet).
         demultiplex: Demultiplexing step config.
         trimming: Primer-trimming step config.
         dada2: DADA2 (ASV) clustering path config.
@@ -54,6 +66,9 @@ class PipelineConfig(StrictModel):
 
     marker: MarkerConfig = Field(..., description="Marker configuration")
     paths: PathsConfig = Field(default_factory=PathsConfig, description="Path configuration")
+    metadata: MetadataConfig = Field(
+        default_factory=MetadataConfig, description="Sample sheets (CSV)"
+    )
     demultiplex: DemultiplexConfig = Field(
         default_factory=DemultiplexConfig, description="Demultiplexing configuration"
     )
@@ -80,6 +95,59 @@ class PipelineConfig(StrictModel):
     pipeline: PipelineStepsConfig = Field(
         default_factory=PipelineStepsConfig, description="Pipeline steps configuration"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _move_old_metadata_keys(cls, data: Any) -> Any:
+        """Accept the old sheet locations, moving them under ``metadata:`` with a ``[WARN]``.
+
+        ``demultiplex.metadata`` is now ``metadata.demultiplexing`` and
+        ``report.sample_metadata`` is now ``metadata.samples``. The removed
+        ``report.project_metadata`` is dropped with a ``[WARN]``.
+
+        Args:
+            data: The raw config mapping.
+
+        Returns:
+            The mapping with any old key moved to its new place.
+
+        Raises:
+            ValueError: Both the old and the new key are set.
+        """
+        if not isinstance(data, dict):
+            return data
+        report = data.get("report")
+        if isinstance(report, dict) and "project_metadata" in report:
+            report = dict(report)
+            if report.pop("project_metadata") is not None:
+                logger.warning(
+                    "[WARN] config: report.project_metadata was removed (nothing used it); "
+                    "ignored (delete the line)"
+                )
+            data = {**data, "report": report}
+        for section, old_key, new_key in _MOVED_METADATA_KEYS:
+            sec = data.get(section)
+            if not isinstance(sec, dict) or old_key not in sec:
+                continue
+            sec = dict(sec)
+            value = sec.pop(old_key)
+            data = {**data, section: sec}
+            meta = dict(data.get("metadata") or {})
+            if value is None:
+                continue
+            if meta.get(new_key) is not None:
+                raise ValueError(
+                    f"Both {section}.{old_key} and metadata.{new_key} are set; "
+                    f"{section}.{old_key} is the old name of metadata.{new_key}: keep only "
+                    f"metadata.{new_key}"
+                )
+            meta[new_key] = value
+            data["metadata"] = meta
+            logger.warning(
+                f"[WARN] config: {section}.{old_key} has moved to metadata.{new_key}; "
+                f"using it from there (update the YAML)"
+            )
+        return data
 
     @model_validator(mode="after")
     def _validate_demultiplex_protocol(self) -> "PipelineConfig":

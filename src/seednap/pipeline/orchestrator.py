@@ -478,18 +478,18 @@ class PipelineOrchestrator:
             cutadapt reports) and ``libraries`` (the library names processed).
 
         Raises:
-            ValueError: If ``demultiplex.metadata`` (the sample-tag CSV) is not set, if
+            ValueError: If ``metadata.demultiplexing`` (the sample-tag CSV) is not set, if
                 no library in it matches this marker, or if two libraries share a
                 sample name.
         """
-        if self.config.demultiplex.metadata is None:
+        if self.config.metadata.demultiplexing is None:
             raise ValueError(
                 "Ligation demultiplexing requires a sample-tag metadata CSV, but "
-                "demultiplex.metadata is not set in the config. The ligation protocol "
+                "metadata.demultiplexing is not set in the config. The ligation protocol "
                 "splits one multiplexed library FASTQ into per-sample files using the "
                 "tag-to-sample mapping in that CSV (columns: eventID/sample, "
                 "tag_demultiplex, library). Fix: add "
-                "`demultiplex.metadata: /path/to/metadata.csv` to the marker YAML, or, "
+                "`demultiplexing: /path/to/metadata.csv` under `metadata:` in the marker YAML, or, "
                 "if your reads are already demultiplexed (one FASTQ pair per sample), "
                 "remove 'demultiplex' from pipeline.steps."
             )
@@ -504,7 +504,7 @@ class PipelineOrchestrator:
         samples_dir = demux_dir / "samples"
         logs_dir = demux_dir / "logs"
 
-        metadata_csv = Path(self.config.demultiplex.metadata)
+        metadata_csv = Path(self.config.metadata.demultiplexing)
         rows = self._marker_demux_rows(trimmer, metadata_csv)
         libraries = sorted(rows["library"].dropna().astype(str).unique())
         if not libraries:
@@ -536,7 +536,7 @@ class PipelineOrchestrator:
                 raw_reads_dir=self.config.paths.raw_data,
                 library_name=library,
                 tag_file=trimmer.library_tag_file(
-                    tag_files, library, self.config.demultiplex.metadata
+                    tag_files, library, self.config.metadata.demultiplexing
                 ),
                 output_dir=samples_dir,
                 work_dir=demux_dir / "work" / library,
@@ -604,7 +604,7 @@ class PipelineOrchestrator:
         Args:
             trimmer: The LigationTrimmer whose tag generator reads the metadata (reused
                 so the delimiter sniffing matches the tag-file generation).
-            metadata_csv: The sample-tag metadata CSV (``demultiplex.metadata``).
+            metadata_csv: The sample-tag metadata CSV (``metadata.demultiplexing``).
 
         Returns:
             The matching rows, as a pandas DataFrame.
@@ -959,8 +959,8 @@ class PipelineOrchestrator:
 
         Grouping source precedence:
 
-        1. A ``library``/``seq_run_id`` column in report.sample_metadata (field CSV).
-        2. The ``library`` column of demultiplex.metadata (lab CSV), for samples the field
+        1. A ``library``/``seq_run_id`` column in metadata.samples (field CSV).
+        2. The ``library`` column of metadata.demultiplexing (lab CSV), for samples the field
            CSV does not group. When the lab CSV is the only metadata it is the primary source.
         3. The per-library subdirectory layout of raw_data, used whenever neither CSV carries
            a grouping (in particular when the field CSV is set for the report only).
@@ -986,8 +986,8 @@ class PipelineOrchestrator:
             return None
         from seednap.config.manifest_migrate import has_run_grouping_column, migrate_to_manifest
 
-        field_csv = self.config.report.sample_metadata
-        lab_csv = self.config.demultiplex.metadata
+        field_csv = self.config.metadata.samples
+        lab_csv = self.config.metadata.demultiplexing
         src = field_csv or lab_csv
         try:
             field_groups = field_csv is not None and has_run_grouping_column(Path(field_csv))
@@ -1003,7 +1003,7 @@ class PipelineOrchestrator:
                 return subdir_map
             logger.warning(
                 "[WARN] dada2 per_library: expected=a 'library'/'seq_run_id' column in "
-                "report.sample_metadata, a demultiplex.metadata lab CSV, or >=2 per-library "
+                "metadata.samples, a metadata.demultiplexing lab CSV, or >=2 per-library "
                 "subdirectories under raw_data, got=none, fallback=standard single-batch DADA2"
             )
             return None
@@ -1235,7 +1235,7 @@ class PipelineOrchestrator:
     def _validate_manifest_against_abundance(self, method: str) -> None:
         """Cross-check the FAIRe manifest's eventIDs against the abundance table.
 
-        When per-sample (field) metadata is configured (``report.sample_metadata``), derive
+        When per-sample (field) metadata is configured (``metadata.samples``), derive
         a manifest from it and assert its eventID set matches the abundance table's sample
         columns -- the up-front silent-ID-mismatch guard (the no-silent-fallbacks policy), catching e.g. an
         unlabelled ``Blank-PCR-3`` column. Warn-only and non-fatal: it never alters or fails
@@ -1250,7 +1250,7 @@ class PipelineOrchestrator:
             configured or the inputs are missing; any mismatch surfaces as a
             ``[WARN]`` log inside the validator.
         """
-        field_csv = self.config.report.sample_metadata
+        field_csv = self.config.metadata.samples
         if field_csv is None:
             return
         try:

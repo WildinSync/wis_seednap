@@ -30,7 +30,7 @@ def _orch(tmp_path, metadata_rows):
     cfg.paths.output = tmp_path / "out"
     cfg.paths.logs = tmp_path / "out" / "logs"
     cfg.demultiplex.protocol = "ligation"
-    cfg.demultiplex.metadata = meta
+    cfg.metadata.demultiplexing = meta
     return PipelineOrchestrator(cfg), cfg
 
 

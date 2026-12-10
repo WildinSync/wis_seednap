@@ -97,7 +97,7 @@ class Dada2Config(StrictModel):
     # DADA2-by-library: learn error models per sequencing run/library, then merge. Off by
     # default (and a no-op for single-library datasets, which is every current run). Only
     # matters when >= 2 libraries are combined into one DADA2 invocation. Requires a
-    # sample->library grouping, taken from the manifest (report.sample_metadata) seq_run_id.
+    # sample->library grouping, taken from the manifest (metadata.samples) seq_run_id.
     per_library: bool = Field(
         default=False,
         description="Learn DADA2 error models per library/run, then merge (default: off)",

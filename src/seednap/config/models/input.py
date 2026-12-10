@@ -1,7 +1,7 @@
-"""Input config: marker identity, primers, paths, demultiplexing."""
+"""Input config: marker identity, primers, paths, sample sheets, demultiplexing."""
 
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 from pydantic import Field, ValidationInfo, field_validator
 
@@ -130,7 +130,6 @@ class DemultiplexConfig(StrictModel):
     Attributes:
         protocol: Demultiplexing protocol (ligation / standard / none); only ``ligation`` is
             implemented (enforced at the root config).
-        metadata: Optional path to the metadata CSV mapping barcodes to samples.
         max_sample_failure_rate: Abort demultiplexing if more than this fraction (0.0-1.0) of
             samples fail; otherwise the failures are logged and the run continues.
         tags_agreement: Ligation only. Check that every tag found on a pair besides the
@@ -143,7 +142,6 @@ class DemultiplexConfig(StrictModel):
     protocol: Literal["ligation", "standard", "none"] = Field(
         default="none", description="Demultiplexing protocol type"
     )
-    metadata: Optional[Path] = Field(default=None, description="Path to metadata CSV file")
     # If more than this fraction of samples fail during demultiplexing, abort.
     # Otherwise log the failures and continue. Default 0.5 = abort if >50% fail.
     max_sample_failure_rate: float = Field(
@@ -158,23 +156,41 @@ class DemultiplexConfig(StrictModel):
         ),
     )
 
-    @field_validator("metadata")
-    @classmethod
-    def validate_metadata_path(cls, v: Optional[Path], info: Any) -> Optional[Path]:
-        """Normalize the metadata path (expand ~ and resolve to absolute).
 
-        Does not check that the file exists; existence is verified at runtime
-        since the config may be written before the metadata file is created.
+class MetadataConfig(StrictModel):
+    """Sample sheets (CSV) read by the pipeline, kept apart by purpose.
+
+    Attributes:
+        samples: Per-sample sheet, one row per sample (``material_sample_id``). Read by
+            the ``clean`` step (which rows are negative controls: ``samp_category``,
+            ``neg_cont_type``; which samples share a blank: the ``cleaning.batch_by``
+            column), by DADA2 ``per_library`` (``library``/``seq_run_id``), and by the
+            report's Dataset section (location, dates). Required when ``clean`` is in
+            ``pipeline.steps``.
+        demultiplexing: Tag sheet mapping barcodes to samples per library. Read only by the
+            ``demultiplex`` step (and, after it, for DADA2 ``per_library`` grouping).
+    """
+
+    samples: Optional[Path] = Field(
+        default=None,
+        description="Per-sample CSV: eventID, samp_category, neg_cont_type, the batch column, ...",
+    )
+    demultiplexing: Optional[Path] = Field(
+        default=None, description="Tag sheet (barcodes -> samples) for the demultiplex step"
+    )
+
+    @field_validator("samples", "demultiplexing")
+    @classmethod
+    def expand_optional_path(cls, v: Optional[Path]) -> Optional[Path]:
+        """Expand ``~`` and resolve the path when set; leave None unchanged.
+
+        Existence is checked by the step that reads the file, since a config may be
+        written before its sheets exist.
 
         Args:
-            v: The configured metadata path, or None.
-            info: Pydantic validation context (unused; present for the validator signature).
+            v: A configured sheet path, or None.
 
         Returns:
             The path with ``~`` expanded and resolved to absolute, or None unchanged.
         """
-        if v is not None:
-            v = v.expanduser().resolve()
-            # Note: we don't check file existence here since config might be created
-            # before the file exists. Validation happens at runtime.
-        return v
+        return v.expanduser().resolve() if v is not None else v

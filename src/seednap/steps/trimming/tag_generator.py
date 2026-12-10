@@ -172,7 +172,7 @@ class TagFileGenerator:
             raise FileNotFoundError(
                 f"Metadata CSV not found: {metadata_csv}\n\n"
                 "Standard demultiplexing needs the sample/tag/run metadata "
-                "file. Check the path you set: either demultiplex.metadata in "
+                "file. Check the path you set: either metadata.demultiplexing in "
                 "your marker config (for `seednap run-pipeline`) or the "
                 "METADATA_CSV argument to `seednap demultiplex`. It must point "
                 "at an existing CSV containing the sample id, tag sequence, "
@@ -272,7 +272,7 @@ class TagFileGenerator:
             raise FileNotFoundError(
                 f"Metadata CSV not found: {metadata_csv}\n\n"
                 "Ligation demultiplexing needs the sample/tag/library metadata "
-                "file. Check the path you set: either demultiplex.metadata in "
+                "file. Check the path you set: either metadata.demultiplexing in "
                 "your marker config (for `seednap run-pipeline`) or the "
                 "METADATA_CSV argument to `seednap demultiplex`. It must point "
                 "at an existing CSV containing the eventID, tag_demultiplex, "

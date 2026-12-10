@@ -20,8 +20,8 @@ _REPO = Path(__file__).resolve().parents[2]
 def _orch(tmp_path, raw, per_library=True):
     cfg = load_config(str(_REPO / "config" / "markers" / "teleo.yaml"))
     cfg.dada2.per_library = per_library
-    cfg.report.sample_metadata = None
-    cfg.demultiplex.metadata = None
+    cfg.metadata.samples = None
+    cfg.metadata.demultiplexing = None
     cfg.paths.raw_data = raw
     cfg.paths.output = tmp_path / "out"
     cfg.paths.logs = tmp_path / "out" / "logs"
@@ -83,7 +83,7 @@ def test_field_csv_without_library_still_uses_subdirs(tmp_path, monkeypatch):
     field = tmp_path / "field.csv"
     field.write_text("eventID,eventDate\nS1,2024-05-01\nS2,2024-05-02\n")
     orch = _orch(tmp_path, raw)
-    orch.config.report.sample_metadata = field
+    orch.config.metadata.samples = field
     assert _read_map(orch._build_library_map()) == {"S1": "LIB_A", "S2": "LIB_B"}
 
 
@@ -95,7 +95,7 @@ def test_field_csv_library_column_wins_over_subdirs(tmp_path, monkeypatch):
     field = tmp_path / "field.csv"
     field.write_text("eventID,library\nS1,run1\nS2,run2\n")
     orch = _orch(tmp_path, raw)
-    orch.config.report.sample_metadata = field
+    orch.config.metadata.samples = field
     assert _read_map(orch._build_library_map()) == {"S1": "run1", "S2": "run2"}
 
 
@@ -112,7 +112,7 @@ def test_lab_csv_is_filtered_by_marker_primer(tmp_path, monkeypatch):
         "S3,libB,GGCC,GTCGGTAAAACTCGTGCCAGC\n"
     )
     orch = _orch(tmp_path, tmp_path / "raw")
-    orch.config.demultiplex.metadata = lab
+    orch.config.metadata.demultiplexing = lab
     assert _read_map(orch._build_library_map()) == {"S1": "libA", "S2": "libC"}
 
 
@@ -128,6 +128,6 @@ def test_lab_csv_filtered_when_field_csv_is_primary(tmp_path, monkeypatch):
     field = tmp_path / "field.csv"
     field.write_text("eventID,eventDate\nS1,2024-05-01\nS2,2024-05-02\n")
     orch = _orch(tmp_path, tmp_path / "raw")
-    orch.config.demultiplex.metadata = lab
-    orch.config.report.sample_metadata = field
+    orch.config.metadata.demultiplexing = lab
+    orch.config.metadata.samples = field
     assert _read_map(orch._build_library_map()) == {"S1": "libA", "S2": "libC"}

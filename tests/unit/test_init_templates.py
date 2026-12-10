@@ -39,7 +39,7 @@ INTENTIONAL_OVERRIDES = {
 EXAMPLE_VALUES = {
     "marker.description",
     "paths.raw_data",
-    "demultiplex.metadata",
+    "metadata.samples",
     "taxonomy.databases",
     "taxonomy.contaminants",
 }

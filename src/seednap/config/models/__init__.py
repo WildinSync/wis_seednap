@@ -11,6 +11,8 @@ Everything else has a default and may be omitted.
 
 Section -> consumer map (which pipeline step reads each top-level section):
     marker, paths        -> all steps
+    metadata.samples     -> run_clean, dada2 per_library, report
+    metadata.demultiplexing -> run_demultiplex (and dada2 per_library after it)
     demultiplex          -> run_demultiplex   [runs iff "demultiplex" in pipeline.steps]
     trimming             -> run_trim
     dada2                -> run_dada2          [ASV path; listed in pipeline.steps]
@@ -32,6 +34,7 @@ from seednap.config.models.dada2 import (
 from seednap.config.models.input import (
     DemultiplexConfig,
     MarkerConfig,
+    MetadataConfig,
     PathsConfig,
     PrimerConfig,
 )
@@ -67,6 +70,7 @@ __all__ = [
     "MarkerConfig",
     "PathsConfig",
     "DemultiplexConfig",
+    "MetadataConfig",
     "TrimmingConfig",
     "Dada2FilterConfig",
     "Dada2MergeConfig",

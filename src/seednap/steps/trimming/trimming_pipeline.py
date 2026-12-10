@@ -434,7 +434,7 @@ class LigationTrimmer:
                 f"The ligation demultiplex step globs for "
                 f"'{library_name}*_R1.fastq.gz' and '{library_name}*_R2.fastq.gz'; "
                 f"nothing matched. Either the prefix is wrong (the LIBRARY_NAME CLI "
-                f"argument, or the 'library' values of demultiplex.metadata, which the "
+                f"argument, or the 'library' values of metadata.demultiplexing, which the "
                 f"pipeline uses as the library-file prefix), or the raw files use a "
                 f"different naming scheme. The suffix must be exactly '_R1.fastq.gz' / "
                 f"'_R2.fastq.gz' (underscore, not '.R1' / '.R2'). List {raw_reads_dir} "

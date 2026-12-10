@@ -73,6 +73,19 @@ def preflight_checks(config: PipelineConfig) -> List[SeednapError]:
             )
         )
 
+    for key, used_by in (("samples", "clean, dada2.per_library and the report"),
+                         ("demultiplexing", "the demultiplex step")):
+        sheet = getattr(config.metadata, key)
+        if sheet is not None and not Path(sheet).is_file():
+            problems.append(
+                SeednapError(
+                    f"metadata.{key} does not exist: {sheet}",
+                    why=f"this sample sheet is read by {used_by}",
+                    fix=f"point metadata.{key} at an existing CSV, or remove the line",
+                    code="SDN-CFG-007",
+                )
+            )
+
     method = config.taxonomy.method
     try:
         block = config.taxonomy.get_database_config()
