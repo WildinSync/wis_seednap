@@ -54,4 +54,4 @@ otherwise be a silently-unlabelled control in the dataset).
 *Generated for inspection. The full run's `outputs/` is gitignored; these
 trimmed copies are committed so the example survives a clone. The manifest was
 produced by:*
-`seednap manifest <metadata_field>.csv --project-metadata <metadata_proj>.csv -o 4_sample_manifest_FAIRe.csv`
+`seednap manifest <metadata_field>.csv --target-gene teleo -o 4_sample_manifest_FAIRe.csv`

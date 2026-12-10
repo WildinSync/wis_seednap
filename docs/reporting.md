@@ -120,15 +120,9 @@ In an orchestrator run the log is wired automatically. For the standalone `repor
 <details>
 <summary><b>Dataset &amp; provenance section</b></summary>
 
-So scientists can tell what the dataset is and where/when it was collected, the report summarizes provenance from three sources:
+The report documents the bioinformatic run, not the sampling. The section lists the run's provenance from the pipeline config: dataset name, marker, primers, raw-data path, reference DB. It does not read the per-sample sheet, so no location, dates or sites appear.
 
-- **Pipeline config** (always present in an orchestrator run): dataset name, marker, primers, raw-data path, reference DB.
-- **Field metadata CSV** (optional, `report.sample_metadata`): sampling location (lat/lon centroid + range), distinct sites, site names / basin / ecosystem / water body / environment, sampling-date range, depth, institution, laboratory. Negative controls (blanks: samples that should contain no biological DNA, used to detect contamination) are excluded from the geography. Controls are recognized by the lab naming conventions in the manifest (`Blank*`, `CNEG`/`CEXT`/`CMET`/`CPCR`, `EXT_NC`/`PCR_NC`, `water*`), not a literal `Blank` prefix alone.
-- **Project metadata CSV** (optional, `report.project_metadata`): recorder, sequencing method, reference DB, assignment method.
-
-If no field/project metadata is provided, the section says so explicitly rather than omitting it silently.
-
-When `report.sample_metadata` is set, the run cross-checks the manifest derived from that field metadata against the abundance table's sample columns. This check runs immediately after the feature step (DADA2 or SWARM) completes, not at report time; an eventID set mismatch (e.g. an unlabelled `Blank-PCR-3` column) emits a `[WARN]`. The check is warn-only and never alters or fails the run.
+When `metadata.samples` is set, the run cross-checks the manifest derived from that field metadata against the abundance table's sample columns. This check runs immediately after the feature step (DADA2 or SWARM) completes, not at report time; an eventID set mismatch (e.g. an unlabelled `Blank-PCR-3` column) emits a `[WARN]`. The check is warn-only and never alters or fails the run.
 
 </details>
 
@@ -142,9 +136,6 @@ report:
   output_dir: null                 # base dir for artifacts; null -> "<paths.output>/04_report"
   warn_below_retention_pct: 30.0   # per-sample retention floor (raw -> final), 0-100
   warn_step_loss_pct: 70.0         # single-step loss ceiling, 0-100
-  # Optional dataset metadata for the Dataset/provenance section:
-  # sample_metadata: "/path/to/metadata_field_<dataset>.csv"
-  # project_metadata: "/path/to/metadata_proj_<dataset>.csv"
 ```
 
 | Key | Type | Default | Meaning |
@@ -153,12 +144,8 @@ report:
 | `output_dir` | path \| null | `null` | Base directory for artifacts; a per-marker subdirectory is created inside it. `null` resolves to `<paths.output>/04_report`. |
 | `warn_below_retention_pct` | float (0-100) | `30.0` | Per-sample retention warning floor. |
 | `warn_step_loss_pct` | float (0-100) | `70.0` | Single-step loss warning ceiling. |
-| `sample_metadata` | path \| null | `null` | Per-sample (field) metadata CSV for the Dataset/provenance section. |
-| `project_metadata` | path \| null | `null` | Project metadata CSV for the Dataset section. |
 
 The block and all its fields are optional; defaults apply with both the tables and the HTML report on. The config model is strict (`extra="forbid"`), so a typo errors at load time. `~` is expanded and relative paths are resolved at load time.
-
-Note that the config key is `sample_metadata`, but the standalone `report` command's flag for the same input is `--field-metadata`. Likewise `project_metadata` maps to `--project-metadata`. The YAML key and the CLI flag names differ for the field metadata.
 
 ## ⌨️ CLI
 
@@ -168,10 +155,8 @@ The report can be regenerated from existing outputs at any time.
 # Read-tracking table + step summary only
 seednap report teleo -o outputs
 
-# Full HTML report with dataset provenance
-seednap report teleo -o outputs --html \
-  --field-metadata metadata/metadata_field_my_dataset.csv \
-  --project-metadata metadata/metadata_proj_my_dataset.csv
+# Full HTML report
+seednap report teleo -o outputs --html
 ```
 
 | Option | Default | Description |
@@ -180,11 +165,7 @@ seednap report teleo -o outputs --html \
 | `--html` | off | Also generate the self-contained HTML report |
 | `--warn-retention FLOAT` | `30.0` | Per-sample retention warning threshold (%) |
 | `--warn-step-loss FLOAT` | `70.0` | Single-step loss warning threshold (%) |
-| `--field-metadata PATH` | auto | Field metadata CSV (location, dates, sites) |
-| `--project-metadata PATH` | auto | Project metadata CSV (recorder, sequencing, DB) |
 | `--log-file PATH` | auto | Run log to embed in the HTML report's Run-log section |
-
-If `--field-metadata` / `--project-metadata` are omitted, the command auto-locates `metadata_field_<marker>.csv` / `metadata_proj_<marker>.csv` inside the output directory (`<output>/` or its `<output>/metadata/` subfolder) and warns if none is found.
 
 The standalone `report` command loads no YAML config, so it always writes to `<-o>/04_report/<marker>/` and does not honor `report.output_dir`. Only the in-pipeline `report` step honors `report.output_dir`.
 

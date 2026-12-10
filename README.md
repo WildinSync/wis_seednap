@@ -125,7 +125,7 @@ Each stage runs **only if listed in `pipeline.steps`**, the single ordered sourc
 <summary><b>Step ordering, decontamination & contaminant flags: details</b></summary>
 
 - **Ordering rules (validated at load):** `demultiplex` → `trim` → a feature step (`dada2` **or** `swarm`, mutually exclusive) → `taxonomy` → `clean` → `export`. `clean` runs before `export` so the export uses the decontaminated table.
-- **`clean` step (presence-based, feature-level):** any feature with ≥1 read in an applicable negative control is treated as contamination. An **extraction blank** cleans only samples sharing its `extraction_ID`; a **PCR blank** cleans the whole dataset. `cleaning.mode` is `flag` (default, annotate only) or `subtract` (zero those reads, irreversible and opt-in). Driven by the FAIRe manifest; runs only when `clean` is in `pipeline.steps`.
+- **`clean` step (feature-level):** negative controls are the rows of `metadata.samples` with `samp_category` = `negative control` (without a sheet, they are found by name and every blank cleans every sample). Each blank cleans the samples sharing its value in the `cleaning.batch_by` column (default `extraction_batch_id`); a blank with no value cleans every sample. `cleaning.method` is `subtract` (remove the blank's read count, default) or `remove_all` (set the feature to 0); `cleaning.mode` is `flag` (export `original_read_count` + `cleaned_read_count`, default) or `remove` (export only the cleaned count); the export also gets `low_read_flag` (below `cleaning.low_read_threshold`, default 10). Runs only when `clean` is in `pipeline.steps`.
 - **`taxonomy.contaminants`:** a separate list of species names flagged in the export `contamination_flag` column. Empty by default. Distinct from the manifest-driven `clean` step.
 - **DADA2 per-library:** `dada2.per_library` learns the error model per sequencing library; the grouping comes from a `library` column in the metadata (filtered on `pcr_primer_forward` when present), or from per-library subfolders of `raw_data` when the metadata has no library column. SWARM always clusters all libraries of a marker together.
 
@@ -202,7 +202,7 @@ Each run writes three files under `<paths.output>/04_report/<marker>/`:
 Read tracking records reads in/out of every step plus `pct_retained`, and raises data-loss warnings against `report.warn_below_retention_pct` (default 30) and `report.warn_step_loss_pct` (default 70). A count that cannot be measured is written as `NA` with a `[WARN]`, never a misleading `0`. Regenerate the report from an existing run any time (never re-runs the pipeline):
 
 ```bash
-seednap report teleo --html --field-metadata metadata_field_my_dataset.csv
+seednap report teleo --html
 ```
 
 📖 Full detail: **[docs/reporting.md](docs/reporting.md)**

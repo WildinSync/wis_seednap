@@ -16,7 +16,7 @@ There are two separate stages:
 <details>
 <summary><b>Running export automatically as the pipeline <code>export</code> step</b></summary>
 
-The pipeline runs the same long-format conversion automatically when `export` is in `pipeline.steps`. It writes `<paths.output>/<marker>_<method>_long.csv` and honours the `export.long.add_rank` / `export.long.add_taxon` config keys (both default `true`). If a `clean` step ran before `export` (decontamination against the blank/negative-control samples) and produced a cleaned table, the export step uses that decontaminated table instead of the raw taxonomy table. The `format-long` command is the manual equivalent for working from existing files. See [configuration.md](configuration.md) for the `export` block and [pipeline-steps.md](pipeline-steps.md) for the step model.
+The pipeline runs the same long-format conversion automatically when `export` is in `pipeline.steps`. It writes `<paths.output>/<marker>_<method>_long.csv` and honours the `export.long.add_rank` / `export.long.add_taxon` config keys (both default `true`). If a `clean` step ran before `export` (decontamination against the blank/negative-control samples), `cleaning.mode` sets the count columns: `flag` (default) replaces `nb_reads` with `original_read_count` and `cleaned_read_count`, keeping every row that had reads before cleaning; `remove` writes only the cleaned count as `nb_reads`. Both add `in_negative_control` (the OTU/ASV has reads in a blank) and `low_read_flag` (cleaned read count below `cleaning.low_read_threshold`, default 10). `create-gbif` accepts either layout and uses the cleaned count. The `format-long` command is the manual equivalent for working from existing files. See [configuration.md](configuration.md) for the `export` block and [pipeline-steps.md](pipeline-steps.md) for the step model.
 
 </details>
 
@@ -54,7 +54,7 @@ On the manual `format-long` command, `rank` and `taxon` are always added. On the
 
 `kingdom`, `phylum`, `class`, `order`, `family`, `genus`, `species`, `taxon`, `rank`, `sequence`, `nb_reads`, `eventID`.
 
-The `is_contaminant_candidate` column is also appended when the upstream taxonomy table carried it (that is, when `taxonomy.contaminants` was set). `create-gbif` reads this column to populate `contamination_flag`.
+The `is_contaminant_candidate` column is also appended when the upstream taxonomy table carried it (that is, when `taxonomy.contaminants` was set). `create-gbif` reads this column to populate `contamination_flag`. Likewise `in_negative_control` is appended when the table came from the `clean` step.
 
 ## 🌍 Step 2: GBIF / DarwinCore submission (`create-gbif`)
 

@@ -153,28 +153,28 @@ The standalone `dada2` command always collects ASV metrics (writes `metrics.json
 
 ## 🧼 `clean`
 
-Decontaminate an abundance table against its negative controls. A negative control (or "blank") is a sample carried through extraction and/or PCR with no biological template; any sequence it contains is contamination. SeeDNAP derives control identity (extraction vs PCR blanks, and which extraction batch each belongs to) from a FAIRe sample manifest migrated from the field metadata.
+Decontaminate an abundance table against its negative controls. A negative control (or "blank") is a sample carried through extraction and/or PCR with no biological template; any sequence it contains is contamination.
 
-Cleaning is presence-based and operates at the OTU/ASV level: any OTU/ASV that has reads in an applicable control is removed from (`subtract`) or annotated in (`flag`) the samples that control covers. An extraction blank cleans only the biological samples that share its `extraction_ID` batch; a PCR blank cleans the whole dataset.
+Negative controls are the rows of SAMPLES_CSV with `samp_category` = `negative control` (rows without one are classified by name). Each blank cleans the samples sharing its value in the `--batch-by` column; a blank with no value cleans every sample, and a sample with no value is cleaned by every blank.
 
 ```
-seednap clean ABUNDANCE_CSV FIELD_METADATA OUTPUT [OPTIONS]
+seednap clean ABUNDANCE_CSV SAMPLES_CSV OUTPUT [OPTIONS]
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `--mode {flag\|subtract}` | `flag` | `flag` annotates control-detected OTUs/ASVs without changing counts; `subtract` removes control reads (extraction blanks clean their `extraction_ID` batch, PCR blanks clean the whole dataset) |
-| `--project-metadata PATH` | | Project metadata CSV (marker -> target_gene) |
+| `--method {subtract\|remove_all}` | `subtract` | `subtract` removes the blank's read count (largest applicable blank, never below 0); `remove_all` sets the OTU/ASV to 0 in the sample |
+| `--batch-by TEXT` | `extraction_batch_id` | Column of SAMPLES_CSV grouping each blank with its samples; `all` = every blank cleans every sample |
 | `--id-col TEXT` | first column | OTU/ASV identifier column in the abundance table |
 | `--report PATH` | `<output stem>_report.csv` | Per-sample cleaning report CSV |
 
 ```bash
 seednap clean outputs/02_swarm/teleo/otu_table.csv \
-  metadata/metadata_field_my_dataset.csv \
-  outputs/teleo_otu_clean.csv --mode subtract
+  metadata/metadata_samples_my_dataset.csv \
+  outputs/teleo_otu_clean.csv --method subtract --batch-by extraction_batch_id
 ```
 
-In a full run this is the `cleaning:` config section (`mode`, default `flag`); it runs only when `clean` is listed in `pipeline.steps`, after `taxonomy` and before `export`. There it cleans the taxonomy-annotated table (not the standalone `ABUNDANCE_CSV` argument) and takes control identity from `report.sample_metadata`; if that is not set, cleaning is skipped with a `[WARN]` and export uses the uncleaned table. See [configuration.md](configuration.md).
+In a full run this is the `cleaning:` config section (`mode`, `method`, `batch_by`); it runs only when `clean` is listed in `pipeline.steps`, after `taxonomy` and before `export`, cleans the taxonomy-annotated table, and reads `metadata.samples`. `cleaning.mode` (`flag`/`remove`) only exists there: it sets whether the long export keeps the original counts next to the cleaned ones. See [configuration.md](configuration.md).
 
 ## 🎯 `blast`
 
@@ -331,18 +331,16 @@ seednap manifest FIELD_METADATA [OPTIONS]
 
 | Option | Default | Description |
 |---|---|---|
-| `--project-metadata PATH` | | Project metadata CSV (marker -> target_gene/assay_name) |
 | `--lab-metadata PATH` | | Legacy demux metadata CSV (seq_run_id/library and tag barcodes) |
 | `--seq-run-id TEXT` | | Sequencing-run id for the whole dataset (overrides lab/derived value) |
-| `--target-gene TEXT` | | Marker / target_gene (overrides the project metadata) |
+| `--target-gene TEXT` | | Marker, recorded as target_gene/assay_name |
 | `--date-order {ymd\|dmy\|mdy}` | | Force eventDate field order for ambiguous dotted dates (otherwise such files raise) |
 | `-o, --output PATH` | | Write the canonical manifest CSV here |
 | `--abundance PATH` | | Validate the manifest's eventIDs against this abundance/OTU table |
 | `--strict` | off | Raise if the abundance table has sample columns absent from the manifest (default: warn) |
 
 ```bash
-seednap manifest metadata/metadata_field_my_dataset.csv \
-  --project-metadata metadata/metadata_proj_my_dataset.csv \
+seednap manifest metadata/metadata_samples_my_dataset.csv --target-gene teleo \
   --abundance outputs/02_swarm/teleo/otu_table.csv \
   -o metadata/manifest_my_dataset.csv
 ```
@@ -391,14 +389,10 @@ seednap report MARKER [OPTIONS]
 | `--html` | off | Also generate the self-contained HTML run report |
 | `--warn-retention FLOAT` | `30.0` | Warn for samples retaining below this % of raw reads |
 | `--warn-step-loss FLOAT` | `70.0` | Warn when a single step drops more than this % of a sample's reads |
-| `--field-metadata PATH` | auto | Field metadata CSV (location, dates, sites) for the Dataset section |
-| `--project-metadata PATH` | auto | Project metadata CSV (recorder, sequencing, reference DB) |
 | `--log-file PATH` | auto | Run log to embed in the HTML report; auto-located under `logs/` if omitted |
 
 ```bash
-seednap report teleo -o outputs --html \
-  --field-metadata metadata/metadata_field_my_dataset.csv \
-  --project-metadata metadata/metadata_proj_my_dataset.csv
+seednap report teleo -o outputs --html
 ```
 
 Writes `outputs/04_report/<marker>/read_tracking.{csv,txt}` and, with `--html`, `report.html`. See [reporting.md](reporting.md).

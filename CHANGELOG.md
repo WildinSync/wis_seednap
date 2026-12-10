@@ -44,6 +44,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Config: sample sheets move to a top-level `metadata:` block.
+  `report.sample_metadata` is now `metadata.samples` (per-sample sheet, read by
+  `clean` and DADA2 `per_library`) and `demultiplex.metadata` is
+  now `metadata.demultiplexing` (tag sheet, read by `demultiplex`). The old
+  names still load, moved with a `[WARN]`.
+- The per-sample sheet's sample column is `material_sample_id` (`eventID` /
+  `samp_name` still accepted; `material_sample_id` wins when several exist).
+- Cleaning reworked:
+  - Negative controls come from the sample sheet's `samp_category` /
+    `neg_cont_type` columns (spelling tolerated); the sample name is only used
+    for rows without a `samp_category`.
+  - Blanks are matched to samples by a batch column, `cleaning.batch_by`
+    (default `extraction_batch_id`). A blank with no batch value cleans every
+    sample. `batch_by: all`, or a column missing from the sheet, makes every
+    blank clean every sample. This replaces the extraction-blank /
+    `extraction_ID` vs PCR-blank rule.
+  - New `cleaning.method`: `subtract` (default) removes the blank's read count
+    (the largest applicable blank, never below 0); `remove_all` sets the
+    feature to 0.
+  - `cleaning.mode` is now `flag` (default; the long export has
+    `original_read_count` and `cleaned_read_count`) or `remove` (the long
+    export has only the cleaned count, as `nb_reads`). The old
+    `mode: subtract` is rejected with a pointer to the new keys.
+  - Without `metadata.samples`, `clean` still runs: blanks are found by name
+    and every blank cleans every sample, with one `[WARN]`. A cleaning error
+    now fails the step instead of skipping it.
+  - New `cleaning.low_read_threshold` (default 10): the long export gets a
+    `low_read_flag` column (cleaned read count below the threshold).
+  - `cleaning_report.csv` gains `batch` and `n_otus_reduced`.
+  - `seednap clean`: `--mode` is replaced by `--method` and `--batch-by`.
+  - `create-gbif` accepts a long table with `cleaned_read_count`.
+- `in_negative_control` is carried into the long export instead of being read
+  as a sample column.
+
 - **Breaking:** the long-format export is no longer called "GBIF". It is a
   plain wide-to-long reshape, not a GBIF submission file. The `export` step now
   writes `<marker>_<method>_long.csv` (was `_gbif.csv`), the config key is
@@ -70,6 +104,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Sampling metadata in the HTML report's Dataset section (location, sites,
+  dates, depth, institution) and the `--field-metadata` option of `seednap
+  report`. The report documents the bioinformatic run only and no longer reads
+  the per-sample sheet.
+- `report.project_metadata` and the `--project-metadata` option of `seednap
+  report`, `seednap manifest` and `seednap clean`. It only filled a few lines of
+  the HTML report (recorder, sequencing method). An old config that still sets
+  it loads with a `[WARN]`. `create-gbif` keeps its PROJECT_METADATA argument.
 - The DECIPHER (IdTaxa) taxonomy method. `taxonomy.method: decipher`, the
   `decipher` choice of `assign-taxonomy` and `format-gbif -f`, the
   `--trained-classifier` / `--confidence-threshold` / `--processors` options of

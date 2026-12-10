@@ -126,6 +126,52 @@ seednap looks for per-sample paired files named `<sample>_R1.fastq.gz` / `<sampl
 
 </details>
 
+## 🗂️ `metadata`
+
+The sample sheets (CSV) the pipeline reads, one per purpose. Both are optional.
+
+```yaml
+metadata:
+  samples: "/path/to/metadata_samples.csv"         # per-sample sheet
+  demultiplexing: "/path/to/metadata_demux.csv"    # tag sheet, only for demultiplexing
+```
+
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `samples` | path | none | `clean` and DADA2 `per_library`. Without it, `clean` still runs: blanks are found by name and every blank cleans every sample. |
+| `demultiplexing` | path | none | `demultiplex` (required when it runs), then DADA2 `per_library` |
+
+### Columns of `metadata.samples`
+
+One row per sample. Columns are found by their header name, never by their position, so their order does not matter. Names are matched ignoring case; a BOM and a trailing `[unit]` are ignored. Only `material_sample_id` is required; every other column is optional and used only by the steps named.
+
+| Column | Used by | Meaning |
+| --- | --- | --- |
+| `material_sample_id` | everything | The sample's name, exactly as it appears in the reads / abundance table (one column per sample). Older sheets may use `eventID` or `samp_name` instead; `material_sample_id` wins when several are present. |
+| `samp_category` | `clean` | `sample`, `negative control`, `positive control` or `PCR standard`. Case, `_` and `-` are ignored; `blank` and `negative` are read as `negative control`. Rows left empty are classified by their name (`Blank-ext*`, `Blank-PCR*`, `CNEG*`, `CEXT*`, `CPCR*`, `EXT_NC`, `PCR_NC`, `water*` ...). A positive control never cleans anything. |
+| `neg_cont_type` | recorded only | Kind of negative control: `site negative`, `field negative`, `process negative`, `extraction negative`, `PCR negative`, or `other: <text>`. Cleaning does not depend on it. |
+| `pos_cont_type` | recorded only | Kind of positive control (free text). |
+| the `cleaning.batch_by` column, default `extraction_batch_id` | `clean` | Which batch the sample or blank belongs to (see [`cleaning`](#-cleaning)). Any name works, as long as `cleaning.batch_by` names it. |
+| `library` (or `seq_run_id`) | DADA2 `per_library` | Sequencing library of the sample. |
+| `pcr_primer_forward` | DADA2 `per_library` | When present, only rows matching this marker's forward primer are used (a sheet shared by several markers). |
+
+Other recognised FAIRe columns are kept in the manifest but not used by any step: `parentEventID`, `geodeticDatum`, `materialSampleID`, `samplingProtocol`, `geo_loc_name`, `env_broad_scale`, `env_local_scale`, `samp_collect_method`, `samp_size` (or `volume`), `samp_size_unit`, `size_frac`, `samp_vol_we_dna_ext`, `sop`, `target_gene`, `extraction_ID`, `lib_id`, `pcr_plate_id`, tag columns. Any other column is ignored with a `[WARN]` (in case the file is shifted or garbled).
+
+Example:
+
+```csv
+material_sample_id,samp_category,neg_cont_type,extraction_batch_id
+S01,sample,,EXT1
+S02,sample,,EXT1
+S03,sample,,EXT2
+BlankExt1,negative control,extraction negative,EXT1
+BlankExt2,negative control,extraction negative,EXT2
+PCRneg1,negative control,PCR negative,
+```
+
+> [!NOTE]
+> These keys used to be `report.sample_metadata` and `demultiplex.metadata`. The old names still load and are moved here with a `[WARN]`; setting both the old and the new name is an error. `report.project_metadata` was removed; an old config that still sets it loads with a `[WARN]`.
+
 ## 🔖 `demultiplex`
 
 Demultiplexing runs only if `demultiplex` is listed in `pipeline.steps` (before `trim`). For pre-demultiplexed inputs (one FASTQ pair per sample), omit it; there is no `enabled`/`skip` flag.
@@ -133,7 +179,6 @@ Demultiplexing runs only if `demultiplex` is listed in `pipeline.steps` (before 
 ```yaml
 demultiplex:
   protocol: "ligation"                  # "ligation", "standard", or "none"
-  metadata: "/path/to/metadata.csv"     # required when the demultiplex step runs
   max_sample_failure_rate: 0.5          # abort if more than this fraction of samples fail
   tags_agreement: true                  # ligation: drop pairs whose other tags name another sample
 ```
@@ -141,14 +186,13 @@ demultiplex:
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `protocol` | "ligation" \| "standard" \| "none" | `none` | Demultiplexing protocol |
-| `metadata` | path | none | Sample-tag metadata CSV; required when the step runs |
 | `max_sample_failure_rate` | float (0.0-1.0) | `0.5` | Abort the step if more than this fraction of samples fail; otherwise log failures and continue |
 | `tags_agreement` | bool | `true` | Ligation only. A pair is assigned to a sample by its R1 tag. Every other tag found on the pair (the R2 tag, or a tag at the read-through end of R1/R2) must name the same sample, otherwise the pair is discarded. Pairs with no other tag found are kept. `false` keeps the legacy behaviour (R1 tag only). |
 
 > [!WARNING]
 > Listing `demultiplex` in `pipeline.steps` with any protocol other than `ligation` (including the default `none` and the unimplemented `standard`) is rejected at config load, not mid-run. Only the `ligation` protocol is implemented. Either set `protocol: ligation`, or remove `demultiplex` from `pipeline.steps` if your reads are already demultiplexed.
 
-The `ligation` protocol splits one multiplexed library FASTQ into per-sample files using a tag-to-sample mapping, then trims primers. It processes one bad sample at a time and only fails the whole library when the per-sample failure rate crosses `max_sample_failure_rate`. It requires `demultiplex.metadata`: a CSV whose header row contains exactly these columns:
+The `ligation` protocol splits one multiplexed library FASTQ into per-sample files using a tag-to-sample mapping, then trims primers. It processes one bad sample at a time and only fails the whole library when the per-sample failure rate crosses `max_sample_failure_rate`. It requires `metadata.demultiplexing`: a CSV whose header row contains exactly these columns:
 
 | Column | Meaning |
 | --- | --- |
@@ -156,7 +200,7 @@ The `ligation` protocol splits one multiplexed library FASTQ into per-sample fil
 | `tag_demultiplex` | The ligation tag sequence for that sample |
 | `library` | Library identifier; matches the raw FASTQ filename prefix |
 
-If `metadata` is unset when the step runs, the run raises a `ValueError` naming the fix.
+If `metadata.demultiplexing` is unset when the step runs, the run raises a `ValueError` naming the fix.
 
 <details>
 <summary><b>Converting the lab's <code>Corr_tags</code> files into a metadata CSV</b></summary>
@@ -261,8 +305,8 @@ dada2:
 
 `per_library: true` learns a separate error model per sequencing library, then merges and collapses into one ASV table. The sample-to-library grouping comes from, first match wins:
 
-1. a `library`/`seq_run_id` column in `report.sample_metadata`;
-2. the `library` column of `demultiplex.metadata` (lab CSV);
+1. a `library`/`seq_run_id` column in `metadata.samples`;
+2. the `library` column of `metadata.demultiplexing` (tag sheet);
 3. the per-library subfolders of `raw_data` (`raw_data/<library>/<sample>_R1.fastq.gz`), when neither CSV has a library column (including when the field CSV is set only for the report).
 
 If a CSV has a `pcr_primer_forward` column, only this marker's rows are used, so a lab CSV shared by several markers is safe. With no grouping or a single library, DADA2 runs single-batch with a `[WARN]`. SWARM ignores this key: it always clusters all libraries of the marker together. Details in [pipeline-steps.md](pipeline-steps.md) (DADA2 section).
@@ -414,8 +458,6 @@ report:
   output_dir: null                # null -> "<output>/04_report"
   warn_below_retention_pct: 30.0  # warn for samples below this % of raw reads
   warn_step_loss_pct: 70.0        # warn when a step drops more than this %
-  sample_metadata: null           # per-sample (field) metadata CSV; optional
-  project_metadata: null          # project metadata CSV; optional
 ```
 
 | Key | Type | Default | Meaning |
@@ -424,32 +466,59 @@ report:
 | `output_dir` | path | none | Base dir for report artifacts; `null` uses `<output>/04_report` |
 | `warn_below_retention_pct` | float | `30.0` | Warn for samples whose final non-chimeric reads fall below this percent of raw reads |
 | `warn_step_loss_pct` | float | `70.0` | Warn when a single step drops more than this percent of a sample's reads |
-| `sample_metadata` | path | none | Per-sample field metadata CSV for the report's Dataset/provenance section |
-| `project_metadata` | path | none | Project metadata CSV for the report's Dataset section |
+
+The report documents the bioinformatic run only: it does not read `metadata.samples`, so no sampling location, dates or sites appear in it.
 
 A per-marker subdirectory is created inside `output_dir`, so `output_dir: /data/reports` for marker `teleo` writes to `/data/reports/teleo/`. `~` is expanded and relative paths are resolved.
 
 ## 🧼 `cleaning`
 
-Control decontamination of the abundance table: removing or flagging sequences that turn up in your negative controls (blanks) so they are not reported as real detections. A negative control (blank) is a no-template reaction carried alongside the samples to reveal contamination introduced during extraction or PCR; anything that appears in it is suspect.
+Control decontamination: cleaning the reads that also turn up in your negative controls (blanks) so they are not reported as real detections. A blank is a no-template reaction carried alongside a batch of samples to reveal contamination; what appears in it is suspect in the samples it was processed with.
 
-Runs only if `clean` is listed in `pipeline.steps` (after a feature step). Cleaning is presence-based and works at the OTU/ASV level: any OTU/ASV (the per-sequence cluster the feature step produces) that carries reads in an applicable control is removed from, or flagged in, the associated samples. Counts are never altered in `flag` mode.
+Runs only if `clean` is listed in `pipeline.steps` (after `taxonomy`, before `export`).
 
 ```yaml
 cleaning:
-  mode: "flag"    # "flag" or "subtract"
+  mode: "flag"                      # flag | remove
+  method: "subtract"                # subtract | remove_all
+  batch_by: "extraction_batch_id"   # column of metadata.samples, or "all"
+  low_read_threshold: 10
 ```
 
-| Key | Type | Default | Meaning |
+| Key | Values | Default | Meaning |
 | --- | --- | --- | --- |
-| `mode` | "flag" \| "subtract" | `flag` | `flag` adds a boolean `in_negative_control` column marking control-positive OTUs/ASVs without changing counts; `subtract` zeroes those reads in the associated samples |
+| `mode` | `flag` \| `remove` | `flag` | What the long export keeps. `flag`: two columns, `original_read_count` and `cleaned_read_count`, so the cleaning can be reviewed and nothing is lost. `remove`: only the cleaned count, as `nb_reads`. |
+| `method` | `subtract` \| `remove_all` | `subtract` | How a sample is cleaned for an OTU/ASV seen in its blank(s). `subtract`: remove the blank's read count (the largest one when several blanks apply), never below 0. `remove_all`: set the OTU/ASV to 0 in that sample. |
+| `batch_by` | column name \| `all` | `extraction_batch_id` | Name of the `metadata.samples` column that says which samples each blank cleans (see below). |
+| `low_read_threshold` | integer ≥ 0 | `10` | The long export gets a `low_read_flag` column: True where the cleaned read count is below this number. Nothing is removed. |
 
-Control identity (which columns are negative controls, whether each is an extraction or a PCR blank, and which extraction batch it belongs to) comes from a FAIRe manifest. In a pipeline run that manifest is built from `report.sample_metadata` (the per-sample field metadata CSV). If `report.sample_metadata` is unset, the `clean` step is skipped with a `[WARN]` and export uses the uncleaned table. A control column present in the table but absent from the manifest is classified by its name and warned about.
+### Which blank cleans which sample (`batch_by`)
 
-> [!WARNING]
-> `mode: subtract` alters the abundance table, so it is opt-in. An extraction blank (taken through DNA extraction with its batch) cleans only the samples sharing its `extraction_ID`; a PCR blank (added at the amplification step) cleans the whole dataset. `mode: flag` is non-destructive (it only annotates). Both modes write a per-sample report (`reads_before`/`reads_after`, OTUs and reads removed, and the controls that drove each removal).
+A blank should only clean the samples it was processed with. You say which ones by giving the samples and their blank the same value in one column of `metadata.samples`, and naming that column in `batch_by`. With the example sheet above (`batch_by: extraction_batch_id`):
 
-Cleaning can also be run standalone: `seednap clean ABUNDANCE_CSV FIELD_METADATA OUTPUT --mode flag|subtract`, where `FIELD_METADATA` is the per-sample field metadata CSV.
+| Blank | Its value | Cleans |
+| --- | --- | --- |
+| `BlankExt1` | `EXT1` | `S01`, `S02` |
+| `BlankExt2` | `EXT2` | `S03` |
+| `PCRneg1` | empty | every sample |
+
+So each sample is cleaned by its own batch's blank plus the blanks with no value: `S01` by `BlankExt1` and `PCRneg1`. Other cases:
+
+- a sample with no value is cleaned by every blank (`[WARN]`);
+- `batch_by: all`, or a column that is not in the sheet (`[WARN]`), makes every blank clean every sample;
+- without `metadata.samples` at all, blanks are found by their name (`Blank-ext*`, `CNEG*`, `PCR_NC` ...) and every blank cleans every sample. One `[WARN]` lists the blanks found.
+
+Negative controls are the rows with `samp_category` = `negative control`; positive controls never clean. A blank in the table but not in the sheet is classified by its name, with a `[WARN]`.
+
+### Outputs
+
+- `outputs/<marker>_<method>_cleaned.csv`: the taxonomy table with cleaned sample counts (the blanks' own columns unchanged) and an `in_negative_control` column (True when the OTU/ASV has reads in any blank).
+- `cleaning_report.csv` in the report directory: one row per sample with `batch`, `reads_before`, `reads_after`, `n_reads_removed`, `n_otus_reduced`, `n_otus_removed` (went to 0) and `driving_controls` (the blanks applied).
+- the long export (`<marker>_<method>_long.csv`) with the count columns set by `mode`, plus `in_negative_control` and `low_read_flag`. `create-gbif` reads either layout, using the cleaned count.
+
+A cleaning error fails the step; the run does not carry on with uncleaned counts.
+
+Cleaning can also be run standalone: `seednap clean ABUNDANCE_CSV SAMPLES_CSV OUTPUT --method subtract|remove_all --batch-by extraction_batch_id`.
 
 ## 🔧 `logging`
 
