@@ -133,6 +133,11 @@ class DemultiplexConfig(StrictModel):
         metadata: Optional path to the metadata CSV mapping barcodes to samples.
         max_sample_failure_rate: Abort demultiplexing if more than this fraction (0.0-1.0) of
             samples fail; otherwise the failures are logged and the run continues.
+        tags_agreement: Ligation only. Check that every tag found on a pair besides the
+            R1 tag (the R2 tag, or a tag at the read-through end of R1/R2) names the same
+            sample. Pairs where another tag names a different sample are discarded; pairs
+            with no other tag found are kept, assigned by R1. False keeps the legacy
+            behaviour (sample chosen by the R1 tag only).
     """
 
     protocol: Literal["ligation", "standard", "none"] = Field(
@@ -144,6 +149,13 @@ class DemultiplexConfig(StrictModel):
     max_sample_failure_rate: float = Field(
         default=0.5, ge=0.0, le=1.0,
         description="Abort demultiplex if more than this fraction of samples fail",
+    )
+    tags_agreement: bool = Field(
+        default=True,
+        description=(
+            "Ligation: discard pairs whose R2 / read-through tag names a different sample "
+            "than the R1 tag (pairs with no other tag found are kept)"
+        ),
     )
 
     @field_validator("metadata")

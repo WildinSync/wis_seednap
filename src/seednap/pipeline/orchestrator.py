@@ -498,6 +498,7 @@ class PipelineOrchestrator:
             cores=self.config.trimming.cores,
             error_rate=self.config.trimming.max_error_rate,
             min_length=self.config.trimming.min_length,
+            tags_agreement=self.config.demultiplex.tags_agreement,
         )
         demux_dir = self._demux_dir()
         samples_dir = demux_dir / "samples"
@@ -1153,11 +1154,13 @@ class PipelineOrchestrator:
             step = self.state.get_step(method)
             if step is not None:
                 if not df.empty:
-                    raw = pd.to_numeric(df["raw"], errors="coerce")
+                    # First step: raw, or tag_assigned after a ligation demux.
+                    raw = pd.to_numeric(df[builder.first_step], errors="coerce")
                     final = pd.to_numeric(df[builder.steps[-1]], errors="coerce")
                     pr = pd.to_numeric(df["pct_retained"], errors="coerce")
                     step.metadata["read_tracking"] = {
                         "n_samples": int(len(df)),
+                        "first_step": builder.first_step,
                         "raw_reads_total": int(raw.sum()) if raw.notna().any() else None,
                         "final_step": builder.steps[-1],
                         "final_reads_total": int(final.sum()) if final.notna().any() else None,

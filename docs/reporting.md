@@ -35,7 +35,9 @@ The table records per-sample read counts at each stage. The stages depend on the
   <img src="../media/read-stages.svg" width="100%" alt="read-tracking stages: SWARM tracks raw, trimmed, clustered; DADA2 tracks raw, trimmed, filtered, denoised, merged, nonchim; both share raw and trimmed then diverge">
 </p>
 
-When the run starts with ligation demultiplexing (`demultiplex` in `pipeline.steps`), the chain starts earlier: `raw` is the read pairs assigned to the sample by its tag, and a `primer_found` step follows it, the pairs carrying the primers in either orientation (what primer trimming receives). So `raw -> primer_found -> trimmed -> ...` shows how many of each sample's reads survive from demultiplexing to primer trimming.
+When the run starts with ligation demultiplexing (`demultiplex` in `pipeline.steps`), there is no per-sample raw count (a multiplexed library holds many samples), so the chain starts at `tag_assigned`: the read pairs assigned to the sample by its tag. `tags_agreed` follows when the tags agreement check ran (`demultiplex.tags_agreement`, default on): the pairs whose other tags (R2 tag, read-through tag) name the same sample, or where no other tag was found. Then `primer_found`: the pairs carrying the primers in either orientation (what primer trimming receives). So `tag_assigned -> tags_agreed -> primer_found -> trimmed -> ...`, and `pct_retained` is measured from `tag_assigned`. Three extra columns check the re-orientation: `orient_fwd` / `orient_rev` (pairs kept by primer detection with R1 carrying the forward / the reverse primer; each is about half with a ligation library prep, and the `orient_rev` mates are swapped) and `pct_R1_fwd_primer` (share of final R1 reads in which primer trimming found the forward primer; close to 100% when the re-orientation worked).
+
+A library is often shared with samples that are not in the run's metadata (and other markers). Tag matching accepts a sample tag anywhere in R1, including at its read-through end, so `tag_assigned` also counts reads of those other samples; primer detection removes them because their primer does not directly follow the tag. A low `primer_found / tag_assigned` is therefore expected for a shared library and does not mean the orientation failed: check `pct_R1_fwd_primer` for that.
 
 For DADA2, `denoised` is reads after the error model corrects sequencing errors, `merged` is forward/reverse reads joined into one amplicon, and `nonchim` is reads left after chimeras (artefactual sequences formed when two real templates join during PCR) are removed.
 
@@ -46,7 +48,7 @@ For DADA2, `denoised` is reads after the error model corrects sequencing errors,
 | Source | Counts |
 |---|---|
 | Cutadapt logs (`logs/<sample>_trim_pass{1,2}.txt`) | `raw` (pass-1 read pairs processed), `trimmed` (pass-2 pairs written) |
-| Demux Cutadapt logs (`01_trim/<marker>/demux/logs/<sample>_primer_round{1,2}.txt`), only after demultiplexing | `raw` (round-1 pairs processed = pairs assigned by tag), `primer_found` (pairs written by both rounds); `raw` from the trim logs becomes `primer_found` |
+| Demux Cutadapt logs (`01_trim/<marker>/demux/logs/<sample>_primer_round{1,2}.txt`), only after demultiplexing | `tag_assigned` and `tags_agreed` (from `<sample>_demux_counts.tsv`; without that file, round-1 pairs processed), `primer_found` (pairs written by both rounds), `orient_fwd` / `orient_rev` (pairs written by round 1 / round 2); the trim logs' pass-1 input becomes `primer_found`, and its `Read 1 with adapter` gives `pct_R1_fwd_primer` |
 | DADA2 `track_reads.csv` (`02_dada2/<marker>/`) | `filtered`, `denoised`, `merged`, `nonchim` |
 | SWARM `otu_table.csv` (`02_swarm/<marker>/`) | `clustered` (per-sample column sums) |
 
@@ -188,7 +190,7 @@ The standalone `report` command loads no YAML config, so it always writes to `<-
 
 ## 🏷️ Demultiplexing summary (`demux_summary.csv`)
 
-Written only when the run demultiplexed ligation libraries, from `01_trim/<marker>/demux/logs/<library>_demultiplex.txt`. One row per library: `read_pairs` (pairs in the multiplexed library), `assigned` (pairs matching one of this marker's sample tags) and `pct_assigned`. In a library pooling several markers, `pct_assigned` is this marker's share of the library. The HTML report shows it as a table in the Read-tracking section.
+Written only when the run demultiplexed ligation libraries, from `01_trim/<marker>/demux/logs/<library>_demultiplex.txt`. One row per library: `read_pairs` (pairs in the multiplexed library), `assigned` (pairs matching one of this marker's sample tags), `pct_assigned`, `tags_disagree` (pairs discarded by the tags agreement check; NA when it did not run), `primer_found` (pairs carrying the primers in either orientation) and `pct_primer_found` (of `assigned`). The last three are summed from the samples' `<sample>_demux_counts.tsv`. In a library pooling several markers, `pct_assigned` is this marker's share of the library. The HTML report shows it as a table in the Read-tracking section.
 
 During `run-pipeline`, the `report` step writes the read-tracking table, step summary, and (unless disabled with `html_report: false`) the HTML report together, after the rest of the pipeline has run, so the taxonomy and provenance sections are populated.
 

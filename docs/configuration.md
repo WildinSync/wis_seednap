@@ -135,6 +135,7 @@ demultiplex:
   protocol: "ligation"                  # "ligation", "standard", or "none"
   metadata: "/path/to/metadata.csv"     # required when the demultiplex step runs
   max_sample_failure_rate: 0.5          # abort if more than this fraction of samples fail
+  tags_agreement: true                  # ligation: drop pairs whose other tags name another sample
 ```
 
 | Key | Type | Default | Meaning |
@@ -142,6 +143,7 @@ demultiplex:
 | `protocol` | "ligation" \| "standard" \| "none" | `none` | Demultiplexing protocol |
 | `metadata` | path | none | Sample-tag metadata CSV; required when the step runs |
 | `max_sample_failure_rate` | float (0.0-1.0) | `0.5` | Abort the step if more than this fraction of samples fail; otherwise log failures and continue |
+| `tags_agreement` | bool | `true` | Ligation only. A pair is assigned to a sample by its R1 tag. Every other tag found on the pair (the R2 tag, or a tag at the read-through end of R1/R2) must name the same sample, otherwise the pair is discarded. Pairs with no other tag found are kept. `false` keeps the legacy behaviour (R1 tag only). |
 
 > [!WARNING]
 > Listing `demultiplex` in `pipeline.steps` with any protocol other than `ligation` (including the default `none` and the unimplemented `standard`) is rejected at config load, not mid-run. Only the `ligation` protocol is implemented. Either set `protocol: ligation`, or remove `demultiplex` from `pipeline.steps` if your reads are already demultiplexed.

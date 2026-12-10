@@ -349,3 +349,30 @@ class TagFileGenerator:
 
         logger.info(f"Generated {len(output_files)} ligation tag files in {output_dir}")
         return output_files
+
+    @staticmethod
+    def read_tag_fasta(tag_file: Union[str, Path]) -> Dict[str, str]:
+        """Read back the sample tags of a tag FASTA written by this class.
+
+        Each entry is ``>sample`` followed by ``TAG;min_overlap=N...tagrc;min_overlap=N``;
+        the forward tag is the part before the first ``;``.
+
+        Args:
+            tag_file: Tag FASTA (e.g. a library file from
+                :meth:`generate_ligation_tag_files`).
+
+        Returns:
+            Mapping of sample name to its tag (upper case), in file order.
+        """
+        tags: Dict[str, str] = {}
+        name: Optional[str] = None
+        for line in Path(tag_file).read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith(">"):
+                name = line[1:].strip()
+            elif name is not None:
+                tags[name] = line.split(";", 1)[0].split("...", 1)[0].upper()
+                name = None
+        return tags

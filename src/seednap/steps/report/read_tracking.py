@@ -39,8 +39,17 @@ logger = get_logger(__name__)
 
 DADA2_STEPS = ["raw", "trimmed", "filtered", "denoised", "merged", "nonchim"]
 SWARM_STEPS = ["raw", "trimmed", "clustered"]
-# Step inserted after "raw" when the reads were ligation-demultiplexed.
+# After ligation demultiplexing there is no per-sample raw count: the chain starts
+# at the pairs assigned to the sample by its tag, then (when the tags agreement check
+# ran) the pairs whose tags agree, then the pairs carrying the primers.
+DEMUX_FIRST_STEP = "tag_assigned"
+TAGS_STEP = "tags_agreed"
 DEMUX_STEP = "primer_found"
+# Extra per-sample columns of a ligation run (not steps): pairs kept by primer
+# detection in each orientation, and the share of final R1 reads starting with
+# the forward primer (the check that the R1/R2 re-orientation worked).
+DEMUX_EXTRA_COLUMNS = ["orient_fwd", "orient_rev", "pct_R1_fwd_primer"]
+_RE_R1_WITH_ADAPTER = re.compile(r"Read 1 with adapter:\s+([\d,]+)")
 
 # Cutadapt summary lines (numbers carry thousands separators, e.g. 705,447).
 _RE_PROCESSED = RE_PAIRS_PROCESSED
@@ -202,12 +211,13 @@ class ReadTrackingBuilder:
             warn_step_loss_pct: Per-step loss threshold, in percent of reads lost
                 between two consecutive steps; a larger drop raises a ``[WARN]``.
                 Defaults to 70.0.
-            demux_logs_dir: Directory holding the ligation demultiplex Cutadapt
-                reports (``<library>_demultiplex.txt``,
-                ``<sample>_primer_round1.txt`` / ``_primer_round2.txt``). When it
-                exists, ``raw`` is the reads assigned to each sample by its tag and
-                a ``primer_found`` step is reported between ``raw`` and
-                ``trimmed``.
+            demux_logs_dir: Directory holding the ligation demultiplex reports
+                (``<library>_demultiplex.txt``, ``<sample>_primer_round1.txt`` /
+                ``_primer_round2.txt`` and ``<sample>_demux_counts.tsv``). When it
+                exists, the first step is ``tag_assigned`` (the pairs assigned to
+                the sample by its tag; there is no per-sample raw count in a
+                multiplexed library), followed by ``tags_agreed`` (when the tags
+                agreement check ran) and ``primer_found``, then ``trimmed``.
         """
         self.marker = marker
         self.logs_dir = Path(logs_dir)
@@ -227,9 +237,49 @@ class ReadTrackingBuilder:
             steps = SWARM_STEPS
         else:
             steps = ["raw", "trimmed"]
+        self._demux_tsv = self._read_demux_tsvs()
         if self.demux_logs_dir is not None:
-            steps = [steps[0], DEMUX_STEP, *steps[1:]]
+            agreement = any(r.get("tags_checked") for r in self._demux_tsv.values())
+            steps = [
+                DEMUX_FIRST_STEP, *([TAGS_STEP] if agreement else []), DEMUX_STEP, *steps[1:]
+            ]
         self.steps = list(steps)
+        # Retention is measured from this step (raw, or tag_assigned after demux).
+        self.first_step = self.steps[0]
+
+    def _read_demux_tsvs(self) -> Dict[str, Dict[str, object]]:
+        """Read the per-sample ``<sample>_demux_counts.tsv`` written by ligation demux.
+
+        Returns:
+            Mapping of sample name to its row (ints for counts, ``None`` when
+            empty, ``tags_checked`` as bool); empty when there are no such files
+            (no demux, or a run made before they existed).
+        """
+        rows: Dict[str, Dict[str, object]] = {}
+        if self.demux_logs_dir is None:
+            return rows
+        for path in sorted(self.demux_logs_dir.glob("*_demux_counts.tsv")):
+            try:
+                df = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+            except (pd.errors.EmptyDataError, OSError) as exc:
+                logger.warning(
+                    f"[WARN] read_tracking: expected=readable {path.name}, got=unreadable "
+                    f"({exc}), fallback=counts from the cutadapt reports",
+                )
+                continue
+            if df.empty or "sample" not in df.columns:
+                continue
+            raw_row = df.iloc[0].to_dict()
+            row: Dict[str, object] = {}
+            for key, val in raw_row.items():
+                if key in ("sample", "library"):
+                    row[key] = val
+                elif key == "tags_checked":
+                    row[key] = str(val).strip().lower() == "true"
+                else:
+                    row[key] = int(val) if str(val).strip() != "" else None
+            rows[str(row["sample"])] = row
+        return rows
 
     # ------------------------------------------------------------------
     # Count sources
@@ -270,7 +320,11 @@ class ReadTrackingBuilder:
                         f"[WARN] read_tracking: expected='Pairs written' in {pass2.name}, "
                         f"got=not found, fallback=absent",
                     )
-            counts[sample] = {"raw": raw, "trimmed": trimmed}
+            # Pass 1 trims the forward primer from R1 (-g): after a ligation
+            # demux, "Read 1 with adapter" / processed is the share of reads whose
+            # R1 is forward-oriented.
+            r1_fwd = _first_match(pass1, _RE_R1_WITH_ADAPTER)
+            counts[sample] = {"raw": raw, "trimmed": trimmed, "r1_fwd": r1_fwd}
         return counts
 
     def aggregate_trim_loss(self) -> Optional[Tuple[int, int, float]]:
@@ -306,16 +360,20 @@ class ReadTrackingBuilder:
         return raw_total, trimmed_total, loss_pct
 
     def _demux_counts(self) -> Dict[str, Dict[str, Optional[int]]]:
-        """Per-sample demultiplexed and primer-found counts from the demux reports.
+        """Per-sample ligation demux counts: tag-assigned, tags-agreed, primer-found.
 
-        Primer detection runs twice on each sample's demultiplexed reads (expected
-        and reverse orientation), so round 1's input is the pairs assigned to the
-        sample by its tag, and the pairs written by both rounds together are the
-        pairs carrying the primers, which the trim step then receives.
+        Primer detection runs twice on each sample's reads (expected and reverse
+        orientation): round 1's input is the pairs entering primer detection, and
+        the pairs written by round 1 (``orient_fwd``) and round 2 (``orient_rev``)
+        together are the pairs carrying the primers (``primer_found``), which the
+        trim step then receives. The tag-assigned and tags-agreed counts come from
+        ``<sample>_demux_counts.tsv``; for a run without that file, round 1's
+        input is used as ``tag_assigned``.
 
         Returns:
-            Mapping of sample name to ``{"raw": int|None, "primer_found": int|None}``;
-            empty when there are no demux reports.
+            Mapping of sample name to ``tag_assigned``, ``tags_agreed``,
+            ``primer_found``, ``orient_fwd`` and ``orient_rev`` (``None`` when
+            unmeasured); empty when there are no demux reports.
         """
         counts: Dict[str, Dict[str, Optional[int]]] = {}
         if self.demux_logs_dir is None:
@@ -323,7 +381,7 @@ class ReadTrackingBuilder:
         for round1 in sorted(self.demux_logs_dir.glob("*_primer_round1.txt")):
             sample = round1.name[: -len("_primer_round1.txt")]
             round2 = self.demux_logs_dir / f"{sample}_primer_round2.txt"
-            kept = []
+            kept: List[Optional[int]] = []
             for log in (round1, round2):
                 n = _first_match(log, _RE_WRITTEN) if log.exists() else None
                 if n is None and log.exists() and _log_reports_empty_input(log):
@@ -335,33 +393,73 @@ class ReadTrackingBuilder:
                     f"[WARN] read_tracking {sample}: expected='Pairs written' in both "
                     f"primer-detection reports, got=missing, fallback=primer_found NA",
                 )
-            raw = _first_match(round1, _RE_PROCESSED)
-            if raw is None and _log_reports_empty_input(round1):
-                raw = 0
-            counts[sample] = {"raw": raw, "primer_found": found}
+            entering = _first_match(round1, _RE_PROCESSED)
+            if entering is None and _log_reports_empty_input(round1):
+                entering = 0
+            tsv = self._demux_tsv.get(sample, {})
+            checked = bool(tsv.get("tags_checked"))
+            tag_assigned = cast(Optional[int], tsv.get("tag_assigned"))
+            counts[sample] = {
+                DEMUX_FIRST_STEP: tag_assigned if tag_assigned is not None else entering,
+                TAGS_STEP: entering if checked else None,
+                DEMUX_STEP: found,
+                "orient_fwd": kept[0],
+                "orient_rev": kept[1],
+            }
         return counts
 
     def demux_summary(self) -> pd.DataFrame:
-        """Library-level tag assignment from the ``<library>_demultiplex.txt`` reports.
+        """Library-level ligation demux summary.
+
+        Read pairs and tag-assigned pairs come from ``<library>_demultiplex.txt``;
+        the tags-agreement and primer-found totals are summed from the samples'
+        ``<sample>_demux_counts.tsv`` (NA for a run made before those files
+        existed).
 
         Returns:
             DataFrame with columns ``library``, ``read_pairs`` (pairs in the
-            multiplexed library), ``assigned`` (pairs matching a sample tag) and
-            ``pct_assigned``; empty when there are no demux reports.
+            multiplexed library), ``assigned`` (pairs matching a sample tag),
+            ``pct_assigned``, ``tags_disagree`` (pairs discarded because another
+            tag names a different sample), ``primer_found`` (pairs carrying the
+            primers in either orientation) and ``pct_primer_found`` (of the
+            assigned pairs); empty when there are no demux reports.
         """
-        cols = ["library", "read_pairs", "assigned", "pct_assigned"]
+        cols = ["library", "read_pairs", "assigned", "pct_assigned",
+                "tags_disagree", "primer_found", "pct_primer_found"]
         if self.demux_logs_dir is None:
             return pd.DataFrame(columns=cols)
+        # A library total is NA as soon as one of its samples lacks the count
+        # (e.g. the tags agreement check did not run), never a partial sum.
+        per_lib: Dict[str, Dict[str, Optional[int]]] = {}
+        for row in self._demux_tsv.values():
+            acc = per_lib.setdefault(str(row.get("library", "")),
+                                     {"tags_disagree": 0, "primer_found": 0})
+            fwd, rev = row.get("orient_fwd"), row.get("orient_rev")
+            values = {
+                "tags_disagree": row.get("disagree") if row.get("tags_checked") else None,
+                "primer_found": (None if fwd is None or rev is None
+                                 else cast(int, fwd) + cast(int, rev)),
+            }
+            for key, val in values.items():
+                prev = acc[key]
+                acc[key] = None if prev is None or val is None else prev + cast(int, val)
         rows: List[Dict[str, object]] = []
         for log in sorted(self.demux_logs_dir.glob("*_demultiplex.txt")):
+            library = log.name[: -len("_demultiplex.txt")]
             total = _first_match(log, _RE_PROCESSED)
             assigned = _first_match(log, _RE_WRITTEN)
             pct = round(assigned / total * 100, 2) if total and assigned is not None else pd.NA
+            lib = per_lib.get(library, {})
+            disagree, found = lib.get("tags_disagree"), lib.get("primer_found")
             rows.append({
-                "library": log.name[: -len("_demultiplex.txt")],
+                "library": library,
                 "read_pairs": total if total is not None else pd.NA,
                 "assigned": assigned if assigned is not None else pd.NA,
                 "pct_assigned": pct,
+                "tags_disagree": disagree if disagree is not None else pd.NA,
+                "primer_found": found if found is not None else pd.NA,
+                "pct_primer_found": (round(found / assigned * 100, 2)
+                                     if found is not None and assigned else pd.NA),
             })
         return pd.DataFrame(rows, columns=cols)
 
@@ -549,16 +647,27 @@ class ReadTrackingBuilder:
             row["raw"] = t.get("raw")
             row["trimmed"] = t.get("trimmed")
             if self.demux_logs_dir is not None:
-                # The trim step's input is the primer-found reads; raw is the
-                # sample's demultiplexed reads.
+                # The trim step's input is the primer-found reads (its pass-1
+                # input); the chain starts at the pairs assigned by tag.
                 dm = demux.get(sample, {})
-                row[DEMUX_STEP] = row["raw"] if row["raw"] is not None else dm.get(DEMUX_STEP)
-                row["raw"] = dm.get("raw")
-                if row["raw"] is None:
+                trim_in = row.pop("raw")
+                row[DEMUX_STEP] = trim_in if trim_in is not None else dm.get(DEMUX_STEP)
+                row[DEMUX_FIRST_STEP] = dm.get(DEMUX_FIRST_STEP)
+                if TAGS_STEP in self.steps:
+                    row[TAGS_STEP] = dm.get(TAGS_STEP)
+                if row[DEMUX_FIRST_STEP] is None:
                     logger.warning(
                         f"[WARN] read_tracking {sample}: expected=primer-detection "
-                        f"report in {self.demux_logs_dir}, got=missing, fallback=raw NA",
+                        f"report in {self.demux_logs_dir}, got=missing, "
+                        f"fallback={DEMUX_FIRST_STEP} NA",
                     )
+                row["orient_fwd"] = dm.get("orient_fwd")
+                row["orient_rev"] = dm.get("orient_rev")
+                r1_fwd = t.get("r1_fwd")
+                row["pct_R1_fwd_primer"] = (
+                    round(r1_fwd / cast(int, trim_in) * 100, 2)
+                    if r1_fwd is not None and trim_in else pd.NA
+                )
             elif row["raw"] is None:
                 row["raw"] = self._raw_fastq_count(sample)
             if self.dada2_dir is not None:
@@ -582,11 +691,13 @@ class ReadTrackingBuilder:
                 row["clustered"] = swarm.get(sample, pd.NA)
             rows.append(row)
 
-        df = pd.DataFrame(rows, columns=["sample", *self.steps])
-        # % of raw reads surviving to the final step of this method.
-        raw = pd.to_numeric(df["raw"], errors="coerce")
+        extra = DEMUX_EXTRA_COLUMNS if self.demux_logs_dir is not None else []
+        df = pd.DataFrame(rows, columns=["sample", *self.steps, *extra])
+        # % of the first step's reads (raw, or tag_assigned after a ligation demux)
+        # surviving to the final step of this method.
+        first = pd.to_numeric(df[self.first_step], errors="coerce")
         final = pd.to_numeric(df[self.steps[-1]], errors="coerce")
-        df["pct_retained"] = (final / raw * 100).round(2)
+        df.insert(1 + len(self.steps), "pct_retained", (final / first * 100).round(2))
         return df
 
     # ------------------------------------------------------------------
@@ -633,7 +744,8 @@ class ReadTrackingBuilder:
                 msgs.append(
                     f"[WARN] read_tracking {sample}: low overall retention "
                     f"{pr:.1f}% < {self.warn_below_retention_pct:.0f}% "
-                    f"(raw={r['raw']} -> {self.steps[-1]}={r[self.steps[-1]]})"
+                    f"({self.first_step}={r[self.first_step]} -> "
+                    f"{self.steps[-1]}={r[self.steps[-1]]})"
                 )
             for a, b in zip(self.steps, self.steps[1:]):
                 va, vb = r[a], r[b]
@@ -660,9 +772,11 @@ class ReadTrackingBuilder:
             A short ``"; "``-joined list of the files each step is read from.
         """
         src = []
-        if self.demux_logs_dir is not None and {"raw", DEMUX_STEP} & set(steps):
-            src.append(f"<sample>_primer_round1/2.txt in {self.demux_logs_dir}")
-            steps = [s for s in steps if s not in ("raw", DEMUX_STEP)]
+        demux_steps = (DEMUX_FIRST_STEP, TAGS_STEP, DEMUX_STEP)
+        if self.demux_logs_dir is not None and set(demux_steps) & set(steps):
+            src.append(f"<sample>_demux_counts.tsv / _primer_round1/2.txt in "
+                       f"{self.demux_logs_dir}")
+            steps = [s for s in steps if s not in demux_steps]
         if {"raw", "trimmed"} & set(steps):
             s = f"<sample>_trim_pass1/2.txt in {self.logs_dir}"
             if "raw" in steps and self.raw_dir is not None:
@@ -724,13 +838,16 @@ class ReadTrackingBuilder:
         if df.empty:
             return f"Read tracking ({self.marker}): no samples found.\n"
         display = df.copy()
-        for col in self.steps:
-            display[col] = display[col].apply(
-                lambda v: "NA" if pd.isna(v) else f"{int(v):,}"
-            )
-        display["pct_retained"] = display["pct_retained"].apply(
-            lambda v: "NA" if pd.isna(v) else f"{v:.1f}%"
-        )
+        for col in [*self.steps, "orient_fwd", "orient_rev"]:
+            if col in display.columns:
+                display[col] = display[col].apply(
+                    lambda v: "NA" if pd.isna(v) else f"{int(v):,}"
+                )
+        for col in ("pct_retained", "pct_R1_fwd_primer"):
+            if col in display.columns:
+                display[col] = display[col].apply(
+                    lambda v: "NA" if pd.isna(v) else f"{v:.1f}%"
+                )
         return f"Read tracking -- {self.marker}\n" + str(display.to_string(index=False)) + "\n"
 
     # ------------------------------------------------------------------

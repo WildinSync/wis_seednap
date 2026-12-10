@@ -342,6 +342,7 @@ demultiplex:
   protocol: "ligation"                       # ligation | standard | none
   metadata: "/path/to/metadata_lab.csv"      # tag/sample sheet
   max_sample_failure_rate: 0.5               # abort if more than this fraction of samples fail
+  tags_agreement: true                       # ligation: drop pairs whose R2/read-through tag names another sample
 
 # Primer trimming (cutadapt)
 trimming:

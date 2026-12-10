@@ -1078,6 +1078,13 @@ def trim(
     hidden=True,
     help="Deprecated no-op: outputs are always gzipped.",
 )
+@click.option(
+    "--tags-agreement/--no-tags-agreement",
+    default=True,
+    show_default=True,
+    help="Discard pairs whose R2 or read-through tag names a different sample than "
+    "the R1 tag (pairs with no other tag found are kept).",
+)
 def demultiplex(
     raw_reads_dir: Path,
     library_name: str,
@@ -1087,6 +1094,7 @@ def demultiplex(
     output_dir: Path,
     cores: int,
     no_gunzip: bool,
+    tags_agreement: bool,
 ) -> None:
     """
     Demultiplex and trim ligation-based libraries.
@@ -1097,9 +1105,11 @@ def demultiplex(
 
     This command performs the complete ligation-based workflow:
     1. Generate tag files from metadata
-    2. Demultiplex reads by tags
-    3. Detect primers (both orientations)
-    4. Merge and realign reads
+    2. Demultiplex reads by tags (sample chosen by the R1 tag)
+    3. Tags agreement: drop pairs whose other tags name a different sample
+       (--no-tags-agreement to skip)
+    4. Detect primers (both orientations)
+    5. Merge and realign reads
 
     Writes gzipped per-sample FASTQs to OUTPUT_DIR/samples/, the tag file to
     OUTPUT_DIR/cutadapt_tags/ and the cutadapt reports to OUTPUT_DIR/logs/.
@@ -1121,6 +1131,7 @@ def demultiplex(
         output_dir: Base output directory for the demultiplexed/realigned reads.
         cores: Number of CPU cores to use.
         no_gunzip: Deprecated and ignored; outputs are always gzipped.
+        tags_agreement: Run the tags agreement check (default True).
 
     Returns:
         None. Writes the realigned per-sample reads and prints their directory on success.
@@ -1138,10 +1149,11 @@ def demultiplex(
     console.print(f"Forward primer: {forward_primer}")
     console.print(f"Reverse primer: {reverse_primer}")
     console.print(f"Output directory: {output_dir}")
-    console.print(f"Cores: {cores}\n")
+    console.print(f"Cores: {cores}")
+    console.print(f"Tags agreement check: {'on' if tags_agreement else 'off'}\n")
 
     try:
-        trimmer = LigationTrimmer(cores=cores)
+        trimmer = LigationTrimmer(cores=cores, tags_agreement=tags_agreement)
 
         tag_files = trimmer.generate_tag_files(
             metadata_csv=metadata_csv,
@@ -2666,7 +2678,8 @@ def monitor(ctx: click.Context, marker: str, output_dir: Path, state_file: Optio
         if rt:
             summary = (
                 f"{rt.get('n_samples', '?')} samples, "
-                f"raw {rt.get('raw_reads_total', '?')} -> {rt.get('final_step', '')} "
+                f"{rt.get('first_step', 'raw')} {rt.get('raw_reads_total', '?')} -> "
+                f"{rt.get('final_step', '')} "
                 f"{rt.get('final_reads_total', '?')} "
                 f"({rt.get('mean_retention_pct', '?')}% mean), {rt.get('n_warnings', 0)} warn"
             )

@@ -34,7 +34,7 @@ import pandas as pd
 from jinja2 import Template
 
 from seednap.config.manifest import classify_control
-from seednap.steps.report.read_tracking import DADA2_STEPS
+from seednap.steps.report.read_tracking import DADA2_STEPS, DEMUX_FIRST_STEP
 from seednap.utils.logging import get_logger
 from seednap.utils.taxonomy import MISSING_TAXON_VALUES, TAXONOMIC_RANKS
 
@@ -172,6 +172,8 @@ _TEMPLATE = Template(
   .scroll{max-height:30rem; overflow:auto; margin:1.2rem 0;}
   .scroll table{width:auto; min-width:100%; margin:0;}
   .scroll th, .scroll td{white-space:nowrap;}
+  code.seq{display:inline-block; width:22rem; white-space:normal; word-break:break-all;
+           text-align:left; font-size:.8em; line-height:1.3;}
   .flag-low{font-weight:700;} .flag-low::after{content:" *";}
   .na{color:var(--muted); font-style:italic;}
   .warn-head{font-variant-caps:small-caps; letter-spacing:.06em; font-weight:700; font-size:.8rem;
@@ -373,6 +375,10 @@ class HTMLReportBuilder:
             self.steps = [c for c in _DEFAULT_STEPS if c in self.df.columns] or _DEFAULT_STEPS
         self.is_dada2 = "nonchim" in self.steps
         self.final_step = self.steps[-1] if self.steps else "raw"
+        # Retention base: raw, or tag_assigned after a ligation demux (there is no
+        # per-sample raw count in a multiplexed library).
+        self.first_step = self.steps[0] if self.steps else "raw"
+        self.is_ligation = self.first_step == DEMUX_FIRST_STEP
         self.warn_pct = float(cast(float, self.summary.get("warn_below_retention_pct", 30.0)))
         self._tax_cache: Optional[pd.DataFrame] = None
         self._fig_n = 0
@@ -633,6 +639,21 @@ class HTMLReportBuilder:
                 return step
         return None
 
+    def _library_totals(self) -> Optional[Tuple[int, int]]:
+        """Number of ligation libraries and their total read pairs.
+
+        Returns:
+            ``(n_libraries, read_pairs)`` from the demultiplex summary, or ``None``
+            when there is no summary or no library has a measured read count.
+        """
+        dm = self.demux_summary_df
+        if dm is None or dm.empty or "read_pairs" not in dm.columns:
+            return None
+        pairs = pd.to_numeric(dm["read_pairs"], errors="coerce")
+        if not pairs.notna().any():
+            return None
+        return int(len(dm)), int(pairs.sum())
+
     def _abstract(self) -> str:
         """Compose the prose run abstract that leads the Summary tab.
 
@@ -658,12 +679,24 @@ class HTMLReportBuilder:
             + (f" ({n - nc} biological, {nc} control{'s' if nc != 1 else ''})" if nc else "")
             + f", {method} path."
         ]
-        raw = pd.to_numeric(self.df.get("raw", pd.Series(dtype=float)), errors="coerce")
+        raw = pd.to_numeric(self.df.get(self.first_step, pd.Series(dtype=float)), errors="coerce")
         fin = pd.to_numeric(self.df.get(self.final_step, pd.Series(dtype=float)), errors="coerce")
         if raw.notna().any() and fin.notna().any() and raw.sum() > 0:
             pct = fin.sum() / raw.sum() * 100
-            clauses.append(f"{int(raw.sum()):,} raw read pairs, {pct:.1f}% retained to the "
-                           f"{self.final_step} stage.")
+            if self.is_ligation:
+                libs = self._library_totals()
+                lib_txt = ""
+                if libs is not None:
+                    n_lib, lib_pairs = libs
+                    lib_txt = (f"{lib_pairs:,} read pairs in {n_lib} ligation "
+                               f"librar{'ies' if n_lib != 1 else 'y'}, of which ")
+                clauses.append(
+                    f"{lib_txt}{int(raw.sum()):,} were assigned to this run's samples by "
+                    f"their tag; {pct:.1f}% of the tag-assigned pairs were retained to the "
+                    f"{self.final_step} stage.")
+            else:
+                clauses.append(f"{int(raw.sum()):,} raw read pairs, {pct:.1f}% retained to "
+                               f"the {self.final_step} stage.")
         tax = self._tax()
         if tax is not None and "species" in tax.columns and len(tax):
             sp = int(_is_assigned(tax["species"]).sum())
@@ -1065,27 +1098,14 @@ class HTMLReportBuilder:
                 f"steps carry no feature count.",
                 ["step", "total reads", feat], ss_rows))
         if self.demux_summary_df is not None and not self.demux_summary_df.empty:
-            dm_rows = []
-            for _, r in self.demux_summary_df.iterrows():
-                cells = [_esc(str(r["library"]))]
-                for col in ("read_pairs", "assigned"):
-                    v = r.get(col)
-                    cells.append('<span class="na">NA</span>' if pd.isna(v) else f"{int(v):,}")
-                pa = r.get("pct_assigned")
-                cells.append('<span class="na">NA</span>' if pd.isna(pa) else f"{float(pa):.1f}%")
-                dm_rows.append(cells)
-            parts.append(self._table(
-                "Ligation demultiplexing: read pairs in each multiplexed library and those "
-                "assigned to a sample by its tag. Per sample, <i>raw</i> is the assigned "
-                "pairs and <i>primer_found</i> the pairs carrying the primers in either "
-                "orientation, which primer trimming then receives.",
-                ["library", "read pairs", "assigned", "% assigned"], dm_rows))
+            parts.append(self._demux_table())
         base_step = self._funnel_base()
-        if base_step == "raw":
-            pct_note = "the percentage of raw input"
+        if base_step == self.first_step:
+            pct_note = (f"the percentage of the {base_step} pairs" if self.is_ligation
+                        else "the percentage of raw input")
         elif base_step:
-            pct_note = (f"the percentage of the {base_step} step (raw counts were not measured "
-                        f"for every sample)")
+            pct_note = (f"the percentage of the {base_step} step ({self.first_step} counts were "
+                        f"not measured for every sample)")
         else:
             pct_note = "no percentage (no step was measured for every sample)"
         parts.append(self._fig(figs.get("funnel"),
@@ -1093,15 +1113,18 @@ class HTMLReportBuilder:
                      f"labels give absolute counts and {pct_note}."))
         pr = pd.to_numeric(self.df.get("pct_retained", pd.Series(dtype=float)), errors="coerce").dropna()
         n_below = int((pr < self.warn_pct).sum()) if not pr.empty else 0
+        span = f"{self.first_step} &rarr; {self.final_step}"
         if len(pr) > 50:
-            ret_cap = (f"Distribution of per-sample read retention (raw &rarr; {self.final_step}) across "
+            ret_cap = (f"Distribution of per-sample read retention ({span}) across "
                        f"{len(pr)} samples; the dashed line marks the {self.warn_pct:.0f}% threshold "
                        f"({n_below} below).")
         else:
-            ret_cap = (f"Per-sample read retention (raw &rarr; {self.final_step}); the dashed line marks "
+            ret_cap = (f"Per-sample read retention ({span}); the dashed line marks "
                        f"the {self.warn_pct:.0f}% threshold ({n_below} sample(s) below).")
         parts.append(self._fig(figs.get("retention"), ret_cap))
-        # per-sample table
+        # per-sample table (ligation runs add the orientation columns)
+        orient = self.is_ligation and {"orient_fwd", "orient_rev"} <= set(self.df.columns)
+        na = '<span class="na">NA</span>'
         rows = []
         for _, r in self.df.iterrows():
             pr = r["pct_retained"]
@@ -1110,12 +1133,28 @@ class HTMLReportBuilder:
             cells = [name]
             for s in self.steps:
                 v = r[s]
-                cells.append('<span class="na">NA</span>' if pd.isna(v) else f"{int(v):,}")
+                cells.append(na if pd.isna(v) else f"{int(v):,}")
             cells.append("NA" if pd.isna(pr) else f"{pr:.1f}%")
+            if orient:
+                for col in ("orient_fwd", "orient_rev"):
+                    v = r.get(col)
+                    cells.append(na if pd.isna(v) else f"{int(v):,}")
+                pf = r.get("pct_R1_fwd_primer")
+                cells.append(na if pd.isna(pf) else f"{float(pf):.1f}%")
             rows.append(cells)
-        parts.append(self._table("Per-sample read counts at each pipeline step. Rows flagged with "
-                                 "an asterisk fall below the retention threshold.",
-                                 ["sample", *self.steps, "% retained"], rows, scroll=True))
+        headers = ["sample", *self.steps, "% retained"]
+        caption = ("Per-sample read counts at each pipeline step. Rows flagged with "
+                   "an asterisk fall below the retention threshold.")
+        if orient:
+            headers += ["R1 = fwd primer", "R1 = rev primer", "% R1 fwd after realign"]
+            caption += (
+                " <i>R1 = fwd primer</i> / <i>R1 = rev primer</i>: pairs kept by primer "
+                "detection in each orientation (each is about half with a ligation library "
+                "prep). The <i>R1 = rev primer</i> pairs have their mates swapped so that every "
+                "final R1 starts with the forward primer. <i>% R1 fwd after realign</i> is the "
+                "share of final R1 reads in which primer trimming found the forward primer; it "
+                "should be close to 100%, and a lower value means the re-orientation failed.")
+        parts.append(self._table(caption, headers, rows, scroll=True))
         if self.warnings:
             step_loss = float(cast(float, self.summary.get("warn_step_loss_pct", 70.0)))
             nw = len(self.warnings)
@@ -1123,7 +1162,8 @@ class HTMLReportBuilder:
                 f"<p>The run raised {nw} read-tracking "
                 f"warning{'s' if nw != 1 else ''}. Each line below names a sample (or a "
                 f"single step) whose read retention crossed a configured threshold (a "
-                f"sample retaining less than {self.warn_pct:.0f}% of its raw reads overall, or "
+                f"sample retaining less than {self.warn_pct:.0f}% of its {self.first_step} "
+                f"reads overall, or "
                 f"one step dropping more than {step_loss:.0f}% of a sample's reads). These mark "
                 f"where reads were lost; they are not necessarily errors (negative controls are "
                 f"<i>expected</i> to retain almost nothing).</p>")
@@ -1136,6 +1176,55 @@ class HTMLReportBuilder:
             parts.append('<p class="warn-none">No read-tracking warnings were raised: every '
                          'sample retained reads above the configured thresholds.</p>')
         return "\n".join(p for p in parts if p)
+
+    def _demux_table(self) -> str:
+        """Build the per-library ligation demultiplexing table.
+
+        Shows, per library, the read pairs sequenced, the pairs assigned to this
+        run's samples by tag, the pairs discarded by the tags agreement check and
+        the pairs carrying the primers, so the loss before primer trimming is
+        broken down instead of hidden in a single retention figure.
+
+        Returns:
+            The table (with its explanatory caption) as an HTML string.
+        """
+        na = '<span class="na">NA</span>'
+
+        def count(v: object) -> str:
+            return na if pd.isna(v) else f"{int(cast(int, v)):,}"
+
+        def pct(v: object) -> str:
+            return na if pd.isna(v) else f"{float(cast(float, v)):.1f}%"
+
+        dm = cast(pd.DataFrame, self.demux_summary_df)
+        has_tags = "tags_disagree" in dm.columns and dm["tags_disagree"].notna().any()
+        rows = []
+        for _, r in dm.iterrows():
+            cells = [_esc(str(r["library"])), count(r.get("read_pairs")),
+                     count(r.get("assigned")), pct(r.get("pct_assigned"))]
+            if has_tags:
+                cells.append(count(r.get("tags_disagree")))
+            cells += [count(r.get("primer_found")), pct(r.get("pct_primer_found"))]
+            rows.append(cells)
+        headers = ["library", "read pairs", "tag-assigned", "% of library"]
+        if has_tags:
+            headers.append("tags disagree (discarded)")
+        headers += ["primer found", "% of tag-assigned"]
+        caption = (
+            "Ligation demultiplexing per library. A library can also hold samples that are "
+            "not in this run's metadata (and other markers), so only part of it is "
+            "assigned to this run's samples. A pair is assigned by the sample tag found on "
+            "R1, including a tag found at the read-through end of R1, so the tag-assigned "
+            "pairs also include reads of other samples or markers; primer detection keeps "
+            "only the pairs whose primer directly follows the tag, in either orientation. "
+            "Per sample, <i>tag_assigned</i> is the first step of the read tracking."
+        )
+        if has_tags:
+            caption += (
+                " <i>Tags disagree</i>: pairs discarded because another tag on the pair (the "
+                "R2 tag, or a tag at the read-through end) names a different sample; pairs "
+                "where no other tag was found are kept, assigned by R1.")
+        return self._table(caption, headers, rows, scroll=True)
 
     def _section_per_sample(self, figs: Dict[str, str]) -> str:
         """Build the Per-sample detail section: sequencing yield per sample.
@@ -1361,11 +1450,19 @@ class HTMLReportBuilder:
             return (f"<p>None of the {len(tax):,} features carried reads in the {len(ctrl)} "
                     f"control{'s' if len(ctrl) != 1 else ''} (<code>{', '.join(ctrl)}</code>).</p>")
         sub_sorted = sub.assign(_b=blanks[in_blank].sum(axis=1)).sort_values("_b", ascending=False)
+        id_col = next((c for c in ("ASV_ID", "OTU_ID") if c in tax.columns), None)
+        seq_col = next((c for c in ("Sequence", "sequence") if c in tax.columns), None)
+        if seq_col is None:
+            logger.warning("[WARN] html_report: expected=Sequence column in the taxonomy "
+                           "table, got=missing, fallback=contamination table without sequences")
         rows = []
         for _, r in sub_sorted.head(15).iterrows():
             taxon = next((str(r[c]) for c in reversed(_RANKS)
                           if c in tax.columns and not _is_unassigned_value(r[c])), "Unassigned")
-            cells = [_esc(taxon.replace("_", " "))]
+            cells = [_esc(r[id_col]) if id_col else "n/a", _esc(taxon.replace("_", " "))]
+            seq = r[seq_col] if seq_col else None
+            cells.append('<span class="na">n/a</span>' if seq is None or pd.isna(seq)
+                         else f'<code class="seq">{_esc(seq)}</code>')
             cells += [f"{int(pd.to_numeric(r[c], errors='coerce') or 0):,}" for c in ctrl]
             cells.append(f"{int(pd.to_numeric(r[bio], errors='coerce').fillna(0).sum()):,}" if bio else "n/a")
             rows.append(cells)
@@ -1375,8 +1472,10 @@ class HTMLReportBuilder:
                  f"<code>CNEG/CEXT/CMET/CPCR</code>, <code>EXT_NC/PCR_NC</code>, "
                  f"<code>water*</code>) and contamination is computed from control read counts "
                  f"(not a precomputed flag).</p>")
-        return intro + self._table("Features detected in negative controls, ranked by total control reads.",
-                                    ["feature taxon", *ctrl, "total in samples"], rows, scroll=True)
+        return intro + self._table(
+            "Features detected in negative controls, ranked by total control reads, with "
+            "each feature's sequence.",
+            ["feature", "feature taxon", "sequence", *ctrl, "total in samples"], rows, scroll=True)
 
     def _section_timeline(self) -> Optional[str]:
         """Build the Run-provenance section: per-step status and timing.
@@ -1740,9 +1839,15 @@ class HTMLReportBuilder:
         nc = self._n_controls()
         if nc:
             rows.append(["controls", f"{nc:,}"])
-        raw = pd.to_numeric(df.get("raw", pd.Series(dtype=float)), errors="coerce")
+        raw = pd.to_numeric(df.get(self.first_step, pd.Series(dtype=float)), errors="coerce")
         fin = pd.to_numeric(df.get(self.final_step, pd.Series(dtype=float)), errors="coerce")
-        if raw.notna().any():
+        if self.is_ligation:
+            libs = self._library_totals()
+            if libs is not None:
+                rows.append(["library read pairs", f"{libs[1]:,}"])
+            if raw.notna().any():
+                rows.append(["tag-assigned read pairs", self._fmt(raw.sum())])
+        elif raw.notna().any():
             rows.append(["raw read pairs", self._fmt(raw.sum())])
         if fin.notna().any():
             rows.append([f"{self.final_step} reads", self._fmt(fin.sum())])

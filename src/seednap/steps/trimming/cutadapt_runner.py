@@ -305,12 +305,15 @@ class CutadaptRunner:
         output_dir: Union[str, Path],
         discard_untrimmed: bool = True,
         log_file: Optional[Union[str, Path]] = None,
+        rename_template: Optional[str] = None,
     ) -> str:
         """
         Demultiplex reads by tags using file-based adapter specification.
 
         Tag file should be in FASTA format with names matching sample names.
         Output files will be named {sample_name}.R1.fastq.gz and {sample_name}.R2.fastq.gz.
+        The output file of a pair is chosen by the tag matched on R1; the R2 tag
+        is trimmed but does not choose the sample.
 
         Args:
             r1_input: Input R1 FASTQ file
@@ -319,6 +322,9 @@ class CutadaptRunner:
             output_dir: Directory for demultiplexed output files
             discard_untrimmed: Discard reads without matching tags (default: True)
             log_file: Path to log file
+            rename_template: Optional cutadapt ``--rename`` template, e.g. to
+                record the tag matched on each mate in the read headers (used
+                by the tags agreement check).
 
         Returns:
             stdout from cutadapt
@@ -365,6 +371,8 @@ class CutadaptRunner:
 
         if discard_untrimmed:
             cmd.append("--discard-untrimmed")
+        if rename_template:
+            cmd.append(f"--rename={rename_template}")
 
         return self._run_command(cmd, log_file)
 

@@ -29,6 +29,7 @@ Multiplexing pools many samples into one sequencing run, each sample distinguish
 | `demultiplex.protocol` | `ligation` \| `standard` \| `none` | `none` | Demultiplexing protocol. Only `ligation` is implemented. |
 | `demultiplex.metadata` | path | `None` | CSV mapping samples to ligation tags. Required for the ligation path. |
 | `demultiplex.max_sample_failure_rate` | float | `0.5` | Abort the step if more than this fraction of samples fail. |
+| `demultiplex.tags_agreement` | bool | `true` | Discard pairs whose R2 tag or read-through tag names a different sample than the R1 tag; pairs with no other tag found are kept (assigned by R1). |
 
 Each sample is processed in its own `try`/`except`: one bad sample is logged and skipped, not fatal. If more than `demultiplex.max_sample_failure_rate` of samples fail, the step aborts so a broken library does not emit a mostly-empty output.
 
@@ -42,6 +43,7 @@ Every FASTQ is gzipped, and each intermediate file is deleted as soon as the nex
   logs/                           Cutadapt reports, used by read tracking               kept
     {library}_demultiplex.txt       tag assignment of the whole library
     {sample}_primer_round{1,2}.txt  primer detection in each orientation
+    {sample}_demux_counts.tsv       tag-assigned, tags agreement and per-orientation counts
   work/{library}/                 demultiplexed + primer-detection FASTQs               temporary
   samples/{sample}.R{1,2}.fastq.gz  per-sample reads, trim's input                      temporary
 ```
@@ -375,7 +377,7 @@ Tool: built-in. Input: Cutadapt logs, the cluster output (SWARM `otu_table` or D
 
 This step runs when `report` is in `pipeline.steps` (it is in the default steps). It always writes the read-tracking table and step summary; `report.html_report: false` skips just the HTML document.
 
-The read-tracking table records per-sample read/sequence counts at each step (`raw -> trimmed -> clustered` for SWARM; `raw -> trimmed -> filtered -> denoised -> merged -> nonchim` for DADA2) with a `% retained` column. After ligation demultiplexing, `raw` is the read pairs assigned to the sample by its tag and a `primer_found` step (pairs carrying the primers in either orientation) sits between `raw` and `trimmed`. The table also emits data-loss warnings against `report.warn_below_retention_pct` and `report.warn_step_loss_pct`. Counts that cannot be measured are recorded as `NA`, never a silent `0`: this is a deliberate correctness guarantee, since a silent zero would look like real data loss.
+The read-tracking table records per-sample read/sequence counts at each step (`raw -> trimmed -> clustered` for SWARM; `raw -> trimmed -> filtered -> denoised -> merged -> nonchim` for DADA2) with a `% retained` column. After ligation demultiplexing, the chain starts at `tag_assigned` (read pairs assigned to the sample by its tag), then `tags_agreed` (when the tags agreement check ran) and `primer_found` (pairs carrying the primers in either orientation) before `trimmed`; `orient_fwd`, `orient_rev` and `pct_R1_fwd_primer` report the two orientations and check the re-orientation. The table also emits data-loss warnings against `report.warn_below_retention_pct` and `report.warn_step_loss_pct`. Counts that cannot be measured are recorded as `NA`, never a silent `0`: this is a deliberate correctness guarantee, since a silent zero would look like real data loss.
 
 The HTML report is a single self-contained file with dataset provenance, the read-tracking funnel and per-sample retention, a taxonomy headline (assignment rate per rank, top taxa), feature QC (chimeras, length), a control/contamination check, the run timeline, and the full console run log colorized by level.
 

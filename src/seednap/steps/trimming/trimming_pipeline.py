@@ -12,6 +12,13 @@ from typing import Dict, List, Optional, Tuple, Union
 
 from seednap.steps.trimming.cutadapt_runner import CutadaptRunner, pair_counts
 from seednap.steps.trimming.tag_generator import TagFileGenerator
+from seednap.steps.trimming.tags_agreement import (
+    RENAME_TEMPLATE,
+    TagsAgreementChecker,
+    TagsAgreementCounts,
+    check_tags_agreement,
+    write_demux_counts,
+)
 from seednap.utils.sequences import reverse_complement
 
 logger = logging.getLogger(__name__)
@@ -260,15 +267,18 @@ class LigationTrimmer:
 
     The ligation demultiplexing workflow, per library:
     1. Demultiplex the library by tags (tag files are generated once, beforehand,
-       with :meth:`generate_tag_files`)
-    2. Per sample: detect primers in the expected orientation (round 1)
-    3. Per sample: detect primers in the reverse orientation (round 2)
-    4. Per sample: merge both rounds into realigned, gzipped R1/R2 FASTQs
+       with :meth:`generate_tag_files`); the sample is chosen by the R1 tag
+    2. Per sample (optional, ``tags_agreement``): drop the pairs whose other tags
+       (R2 tag, or a tag at the read-through end) name a different sample
+    3. Per sample: detect primers in the expected orientation (round 1)
+    4. Per sample: detect primers in the reverse orientation (round 2)
+    5. Per sample: merge both rounds into realigned, gzipped R1/R2 FASTQs
 
     Intermediate files are deleted as soon as they are consumed: a sample's
     demultiplexed and primer-detection FASTQs are removed right after its merged
     output is written, and the library's work directory is removed at the end
-    (also on failure). Only the per-sample outputs and the cutadapt logs remain.
+    (also on failure). Only the per-sample outputs, the cutadapt logs and the
+    per-sample ``<sample>_demux_counts.tsv`` remain.
     """
 
     def __init__(
@@ -277,6 +287,7 @@ class LigationTrimmer:
         error_rate: float = 0.1,
         min_length: int = 20,
         min_tag_overlap: int = 8,
+        tags_agreement: bool = True,
     ) -> None:
         """
         Initialize ligation trimmer.
@@ -286,6 +297,10 @@ class LigationTrimmer:
             error_rate: Maximum allowed error rate for primer detection
             min_length: Minimum read length
             min_tag_overlap: Minimum overlap for tag matching (default: 8)
+            tags_agreement: Check that the tags found on both ends of a pair name
+                the same sample, and drop the pairs where they do not (default:
+                True). A pair with no tag found besides the R1 tag is kept. False
+                reproduces the legacy behaviour (sample chosen by R1 only).
         """
         self.cutadapt = CutadaptRunner(
             cores=cores,
@@ -295,6 +310,7 @@ class LigationTrimmer:
         )
         self.tag_generator = TagFileGenerator(min_overlap=min_tag_overlap)
         self.cores = cores
+        self.tags_agreement = tags_agreement
 
     def generate_tag_files(
         self,
@@ -375,7 +391,9 @@ class LigationTrimmer:
         ``<library>_demultiplex.txt`` (tag assignment of the whole library) and
         ``<sample>_primer_round1.txt`` / ``_primer_round2.txt`` (reads entering
         primer detection = reads assigned to the sample, and reads kept in each
-        orientation). Everything under ``work_dir`` is temporary and is deleted
+        orientation), plus ``<sample>_demux_counts.tsv`` (library, tag-assigned
+        pairs, tags agreement counts, pairs kept in each orientation). Everything
+        under ``work_dir`` is temporary and is deleted
         before this method returns, including on failure.
 
         Args:
@@ -482,6 +500,8 @@ class LigationTrimmer:
             output_dir=demux_dir,
             discard_untrimmed=True,
             log_file=demux_log,
+            # Record the tag matched on each mate for the tags agreement check.
+            rename_template=RENAME_TEMPLATE if self.tags_agreement else None,
         )
         total, assigned = pair_counts(report)
         if total and assigned is not None:
@@ -526,40 +546,78 @@ class LigationTrimmer:
             2: (f"^{reverse_primer}...{fwd_rc}", f"^{forward_primer}...{rev_rc}"),
         }
 
-        # Steps 2-4, one sample at a time so each sample's intermediates are
+        # Steps 2-5, one sample at a time so each sample's intermediates are
         # deleted as soon as its merged output exists.
-        logger.info("Steps 2-4: Detecting primers (both orientations) and realigning reads")
+        checker: Optional[TagsAgreementChecker] = None
+        if self.tags_agreement:
+            checker = TagsAgreementChecker(
+                TagFileGenerator.read_tag_fasta(tag_file), forward_primer, reverse_primer
+            )
+            logger.info("Steps 2-5: Checking tags agreement, detecting primers (both "
+                        "orientations) and realigning reads")
+        else:
+            logger.info("Steps 3-5: Detecting primers (both orientations) and realigning "
+                        "reads (tags agreement check disabled)")
         primer_detect_dir = work_dir / "primer_detection"
         primer_detect_dir.mkdir(parents=True, exist_ok=True)
+        agreement_dir = work_dir / "tags_agreement"
+        if checker is not None:
+            agreement_dir.mkdir(parents=True, exist_ok=True)
 
         # Track per-sample failures so one bad sample doesn't kill the library.
         failed_samples: List[str] = []
         empty_samples: List[str] = []
         written: List[str] = []
+        lib_totals = TagsAgreementCounts()
         for sample in samples:
             demux_r1 = demux_dir / f"{sample}.R1.fastq.gz"
             demux_r2 = demux_dir / f"{sample}.R2.fastq.gz"
+            agreed_r1 = agreement_dir / f"{sample}.R1.fastq.gz"
+            agreed_r2 = agreement_dir / f"{sample}.R2.fastq.gz"
             detected = {
                 (n, read): primer_detect_dir / f"trim_round{n}_{sample}.{read}.fastq.gz"
                 for n in rounds
                 for read in ("R1", "R2")
             }
             try:
+                counts_row: Dict[str, object] = {
+                    "sample": sample, "library": library_name,
+                    "tags_checked": checker is not None,
+                }
+                if checker is not None:
+                    agreement = check_tags_agreement(
+                        demux_r1, demux_r2, agreed_r1, agreed_r2, sample, checker
+                    )
+                    lib_totals += agreement
+                    counts_row.update(
+                        tag_assigned=agreement.pairs_in, agree=agreement.agree,
+                        r1_only=agreement.r1_only, disagree=agreement.disagree,
+                        tags_agreed=agreement.kept,
+                    )
+                    primer_in_r1, primer_in_r2 = agreed_r1, agreed_r2
+                else:
+                    primer_in_r1, primer_in_r2 = demux_r1, demux_r2
+
                 kept = 0
                 for n, (pattern_r1, pattern_r2) in rounds.items():
                     round_log = log_dir / f"{sample}_primer_round{n}.txt"
                     round_log.unlink(missing_ok=True)
                     report = self.cutadapt.detect_primers_no_trim(
-                        r1_input=demux_r1,
+                        r1_input=primer_in_r1,
                         r1_output=detected[(n, "R1")],
-                        r2_input=demux_r2,
+                        r2_input=primer_in_r2,
                         r2_output=detected[(n, "R2")],
                         adapter_5p_r1=pattern_r1,
                         adapter_5p_r2=pattern_r2,
                         discard_untrimmed=True,
                         log_file=round_log,
                     )
-                    kept += pair_counts(report)[1] or 0
+                    processed, n_written = pair_counts(report)
+                    kept += n_written or 0
+                    counts_row["orient_fwd" if n == 1 else "orient_rev"] = n_written
+                    if n == 1 and checker is None:
+                        counts_row["tag_assigned"] = processed
+                write_demux_counts(log_dir / f"{sample}_demux_counts.tsv", counts_row)
 
                 # Reads can be sequenced in either orientation. To make the final
                 # output consistent (final R1 always = forward-strand read, final
@@ -583,8 +641,17 @@ class LigationTrimmer:
                 )
                 failed_samples.append(sample)
             finally:
-                for f in (demux_r1, demux_r2, *detected.values()):
+                for f in (demux_r1, demux_r2, agreed_r1, agreed_r2, *detected.values()):
                     f.unlink(missing_ok=True)
+
+        if checker is not None and lib_totals.pairs_in:
+            logger.info(
+                f"Tags agreement {library_name}: {lib_totals.disagree:,} of "
+                f"{lib_totals.pairs_in:,} tag-assigned pairs "
+                f"({100 * lib_totals.disagree / lib_totals.pairs_in:.1f}%) discarded "
+                f"(another tag names a different sample); kept {lib_totals.agree:,} "
+                f"with both ends agreeing and {lib_totals.r1_only:,} with the R1 tag only"
+            )
 
         # Samples whose merged output carries no surviving reads are written as
         # valid but empty per-sample FASTQs; name them in a [WARN] rather than

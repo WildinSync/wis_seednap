@@ -108,3 +108,37 @@ def test_n_controls_warns_when_zero_controls(capsys, caplog):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+def test_contamination_table_shows_feature_sequence(tmp_path):
+    """Control-positive features are listed with their ID and sequence."""
+    tax = tmp_path / "tax.csv"
+    pd.DataFrame({
+        "ASV_ID": ["ASV_1", "ASV_2"], "species": ["Homo_sapiens", "Thunnus_albacares"],
+        "Sequence": ["ACGTACGTAAACCC", "TTTTGGGGCCCC"],
+        "CNEG01_01": [12, 0], "S1": [3, 50],
+    }).to_csv(tax, index=False)
+    html = _builder(_tracking_df(["S1", "CNEG01_01"]), taxonomy_csv=tax)._section_contamination()
+    assert '<code class="seq">ACGTACGTAAACCC</code>' in html
+    assert "ASV_1" in html and "TTTTGGGGCCCC" not in html  # ASV_2 has no control reads
+
+
+def test_ligation_report_labels_tag_assigned_not_raw(tmp_path):
+    """After ligation demux the first step is tag_assigned, with library totals."""
+    df = pd.DataFrame({
+        "sample": ["S1"], "tag_assigned": [100], "tags_agreed": [90], "primer_found": [60],
+        "nonchim": [55], "pct_retained": [55.0], "orient_fwd": [31], "orient_rev": [29],
+        "pct_R1_fwd_primer": [100.0],
+    })
+    dm = pd.DataFrame([{"library": "L1", "read_pairs": 1000, "assigned": 100,
+                        "pct_assigned": 10.0, "tags_disagree": 10, "primer_found": 60,
+                        "pct_primer_found": 60.0}])
+    b = HTMLReportBuilder(marker="teleo", tracking_df=df, demux_summary_df=dm,
+                          steps=["tag_assigned", "tags_agreed", "primer_found", "nonchim"])
+    abstract = b._abstract()
+    assert "1,000 read pairs in 1 ligation library" in abstract
+    assert "raw read pairs" not in abstract
+    section = b._section_read_tracking({})
+    assert "tags disagree (discarded)" in section
+    assert "% R1 fwd after realign" in section and "100.0%" in section
+    assert "<html" in b.render().lower()

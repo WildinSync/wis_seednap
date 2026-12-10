@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Ligation demultiplexing: tags agreement check (`demultiplex.tags_agreement`,
+  default `true`; `--no-tags-agreement` on `seednap demultiplex`). A pair is
+  still assigned to a sample by its R1 tag; every other tag found on the pair
+  (the R2 tag, or a tag at the read-through end of R1/R2) must name the same
+  sample, otherwise the pair is discarded. Pairs with no other tag found are
+  kept. Counts per sample in `demux/logs/<sample>_demux_counts.tsv`.
+- Report, ligation runs: the first read-tracking step is now `tag_assigned`
+  (was mislabelled `raw`), followed by `tags_agreed` and `primer_found`; new
+  per-sample columns `orient_fwd`, `orient_rev` and `pct_R1_fwd_primer` (check
+  that the R1/R2 re-orientation worked); the library table adds tags disagree
+  and primer-found counts; the abstract and run summary give the library read
+  pairs and the tag-assigned pairs instead of calling the latter "raw".
+- Report: the Controls and contamination table shows each feature's ID and
+  sequence.
 - Error-explainability module with a `seednap explain` command: errors carry
   stable codes and actionable what / why / how-to-fix detail, and the codes can
   be looked up from the CLI.
